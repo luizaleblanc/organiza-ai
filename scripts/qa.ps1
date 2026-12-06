@@ -1,9 +1,11 @@
-param(
+﻿param(
     [string]$Dir = (Join-Path (Split-Path -Parent $PSScriptRoot) "work\qa"),
     [int]$Port = 8000,
     [switch]$Stop,
     [switch]$Reset,
-    [switch]$Rebuild
+    [switch]$Rebuild,
+    # Liga o coach com OpenAI no QA local. A chave vem de $env:OPENAI_API_KEY ou da linha OPENAI_API_KEY= do .env da raiz.
+    [switch]$ComIA
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,9 +78,24 @@ if (-not (Test-Path -LiteralPath $jwtFile)) {
 }
 $secret = [IO.File]::ReadAllText($jwtFile).Trim()
 
+$openAiKey = $null
+if ($ComIA) {
+    $openAiKey = $env:OPENAI_API_KEY
+    $envFile = Join-Path $repo ".env"
+    if ([string]::IsNullOrWhiteSpace($openAiKey) -and (Test-Path -LiteralPath $envFile)) {
+        $line = Get-Content -LiteralPath $envFile | Where-Object { $_ -match '^\s*OPENAI_API_KEY\s*=' } | Select-Object -First 1
+        if ($line) { $openAiKey = ($line -replace '^\s*OPENAI_API_KEY\s*=\s*', '').Trim().Trim('"') }
+    }
+    if ([string]::IsNullOrWhiteSpace($openAiKey) -or $openAiKey -eq "sk-...") {
+        throw "-ComIA sem chave: defina `$env:OPENAI_API_KEY ou OPENAI_API_KEY= no .env da raiz."
+    }
+}
+
 $psi = New-Object Diagnostics.ProcessStartInfo
 $psi.FileName = $java
-$psi.Arguments = "-Dkof.root=`"$dirFull`" -jar `"$jar`""
+# Windows-ROOT: usa os certificados do Windows. Antivirus com verificacao HTTPS (Avast) troca o certificado
+# das conexoes e o Java embutido no Kof nao confia nele (PKIX path building failed na chamada da OpenAI).
+$psi.Arguments = "-Djavax.net.ssl.trustStoreType=Windows-ROOT -Dkof.root=`"$dirFull`" -jar `"$jar`""
 $psi.WorkingDirectory = $dirFull
 $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
@@ -89,6 +106,10 @@ $psi.EnvironmentVariables["KOF_ENV"] = "qa"
 $psi.EnvironmentVariables["KOF_JWT_SECRET"] = $secret
 $psi.EnvironmentVariables["KOF_WEB_OUT"] = $webDir
 $psi.EnvironmentVariables["KOF_DB_URL"] = "jdbc:h2:file:$($dataDir.Replace('\','/'))/organiza;WRITE_DELAY=0"
+if ($openAiKey) {
+    $psi.EnvironmentVariables["OPENAI_API_KEY"] = $openAiKey
+    if ($env:OPENAI_MODEL) { $psi.EnvironmentVariables["OPENAI_MODEL"] = $env:OPENAI_MODEL }
+}
 $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $process = [Diagnostics.Process]::Start($psi)
@@ -116,4 +137,5 @@ Write-Host "Mobile: $base/qa/mobile/dashboard"
 Write-Host "Conta pronta: qa@organiza.local / Qa@Organiza1"
 Write-Host "Conta sem onboarding: qa-novo@organiza.local / Qa@Organiza1"
 Write-Host "Dados persistentes: $dataDir"
+if ($openAiKey) { Write-Host "Coach com IA: ligado (OpenAI)" } else { Write-Host "Coach com IA: desligado (resposta fixa). Use -ComIA para ligar." }
 Write-Host "PID: $($process.Id) (pare com scripts\qa.ps1 -Dir `"$dirFull`" -Stop)"
