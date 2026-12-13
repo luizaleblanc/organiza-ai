@@ -1286,12 +1286,18 @@ String qaScreenModule(String webOut, String screen, Bool mobile) {
     return module
 }
 
+// O app nasce Mobile (AppState.isDesktop = false): o bundle ja serve como esta (issue #48).
+// Se o padrao voltar a ser Desktop, a troca abaixo continua valendo.
 String mobileViewportModule(String module) {
+    var mobile = "static isDesktop = 0;"
+    if (module.contains(mobile)) {
+        return module
+    }
     var desktop = "static isDesktop = 1;"
     if (!module.contains(desktop)) {
         throw "bundle do frontend sem o estado inicial de viewport"
     }
-    return module.replace(desktop, "static isDesktop = 0;")
+    return module.replace(desktop, mobile)
 }
 
 String viewportModule(String webOut, Bool mobile, Bool dev) {
@@ -1300,11 +1306,13 @@ String viewportModule(String webOut, Bool mobile, Bool dev) {
         module = mobileViewportModule(module)
     }
     if (dev) {
-        var flag = "class components_ViewportDev {\n    static enabled = 0;"
-        if (!module.contains(flag)) {
+        var off = "class components_ViewportDev {\n    static enabled = 0;"
+        var on = "class components_ViewportDev {\n    static enabled = 1;"
+        if (module.contains(off)) {
+            module = module.replace(off, on)
+        } else if (!module.contains(on)) {
             throw "bundle do frontend sem a flag do controle de viewport"
         }
-        module = module.replace(flag, "class components_ViewportDev {\n    static enabled = 1;")
     }
     return module
 }
