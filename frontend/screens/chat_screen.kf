@@ -1253,14 +1253,29 @@ View chatInteractionCard(Window w) {
     return card
 }
 
+// Indicador de "pensando": as 3 ondas (SVG animado) e a frase do pedido.
+View chatTypingBubble() {
+    var src = "assets/brand/organiza-ondas-carregando-dark.svg"
+    if (isLight()) {
+        src = "assets/brand/organiza-ondas-carregando-light.svg"
+    }
+    var waves = Image(src)
+    waves.setAlt("")
+    waves.setWidth(46)
+    waves.setHeight(20)
+    val status = thinkingText(ChatUi.pending)
+    var row = Row(listOf(waves, Label(status)))
+    row.setId("chat-typing")
+    row.setAccessibleName(status)
+    row.setStyle(chatTypingCss())
+    return row
+}
+
 // Bolhas da mais nova para a mais antiga (a lista usa column-reverse).
 List<View> chatBubblesNewestFirst() {
     var out: List<View> = listOf()
     if (ChatUi.activeRequests > 0) {
-        var t = Label("Organizando...")
-        t.setId("chat-typing")
-        t.setStyle(chatTypingCss())
-        out.add(t)
+        out.add(chatTypingBubble())
     }
     var pendingIndex = 0
     for (var pending in ChatUi.pendingQueue.split("\n")) {

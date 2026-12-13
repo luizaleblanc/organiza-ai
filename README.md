@@ -109,7 +109,7 @@ Conheça a interface do Organiza IA:
 |---|---|
 | **Arquitetura** | **Monólito Modular (KofLith)** — Unidade de execução coesa com separação estrita por módulos de domínio e de interface |
 | **Monólito Modular Backend** | KOF (`backend/*.kf`) -- Módulos de Domínio (`models.kf`, `auth.kf`, `services.kf`, `coach.kf`, `overview.kf`, `invoice.kf`, `privacy.kf`, `outbound.kf`, `email.kf`, `coach_llm.kf`, `qa.kf`, `store.kf`, `main.kf`) |
-| **Ponte do navegador (não-KOF, mínima)** | `frontend/assets/voice_bridge.js`: voz (Web Speech) e upload de arquivo, que ainda não têm equivalente em KOF (lacuna UIW006 do kof-ui-widgets), e as ondas animadas; estilos de responsividade em `frontend/assets/chat_interactions.css` |
+| **Ponte do navegador (não-KOF, mínima)** | `frontend/assets/voice_bridge.js`: só voz (Web Speech) e upload de arquivo, que ainda não têm equivalente em KOF (lacuna UIW006 do kof-ui-widgets); estilos de responsividade em `frontend/assets/chat_interactions.css` |
 | **Monólito Modular Frontend** | KOF (`kof.ui`, `frontend/*.kf`) -- Módulos de Core (`core/`), Componentes (`components/`) e Telas (`screens/`) |
 | **Back-end Legado (arquivado)** | Java 17, Spring Boot 3.3.x, Spring AI -- arquivado em `archive/legacy-backend-java/` (tag histórica `legacy/java-spring-boot`), mantido apenas como referência histórica |
 | **Banco de Dados** | `kof.orm` em `backend/store.kf`: MySQL 8.4 na Aiven em produção (driver MariaDB Connector/J fixado em `kofdeps`), com o app no Render; H2 em arquivo (`./data`) fora de produção. Persistência concluída e em produção desde 12/10/2026, ver [`.specs/features/persistence-kof-orm/`](.specs/features/persistence-kof-orm/): usuários, envelopes, transações, chat, renda variável e Kakeibo no banco |
@@ -529,3 +529,9 @@ Contribuidores são bem-vindos para implementar as issues documentadas em [`docs
 - **Dashboard responsivo:** gráficos fluidos em telas menores que desktop; "Personalizar gráficos" no card da Prévia do Modelo de Economia, com tipos pizza, barras verticais, horizontais e laterais; aba Ano só com gastos confirmados (vazia e convidando ao chat quando não há dados).
 - **Higienização:** removido o painel interativo duplicado em JavaScript de `voice_bridge.js` (3.576 → 1.529 linhas) e 60 classes CSS sem uso (`chat_interactions.css` 911 → 222 linhas); os cards do chat existem só em KOF.
 - **Rotas diretas, QA local e diretrizes (`backend/main.kf`, `backend/qa.kf`, `docs/AI_FINANCIAL_COACH_GUIDELINE.md`, `docs/PLANO_DE_ATAQUE_E_COMMITS.md`):** rotas diretas (`/organizaai`, `/dashboard`, `/caixinhas`, `/configuracoes`, `/notificacoes`, `/qa/view/:screen`, `/qa/reset-all`), simulação dos 5 modelos de notificação (`/api/qa/notifications/simulate`), limpeza via QA (`/api/qa/clear-chat`, `/api/qa/clear-transactions`), guia de tom de voz/modelos do coach e plano de evolução do chat para a próxima iteração (incluindo triagem contábil em 3 pilares e indicador `... pensando`).
+
+### Atualizações de 13/12/2026: mais KOF no chat
+
+- **Ponte do navegador menor (`frontend/assets/voice_bridge.js`, 1.529 → 366 linhas):** ficam só voz e anexo. As ondas de "pensando" passaram para `chat_screen.kf` (com os SVGs `assets/brand/organiza-ondas-carregando-*.svg`), a frase contextual e o tempo mínimo de 700 ms para `chat_api.kf`, e o `<link>` de `chat_interactions.css` para `backend/main.kf`.
+- **Confirmação "sim" só no backend (`backend/invoice.kf`, `backend/coach.kf`):** a ponte deixou de chamar `/api/invoices/confirm` em paralelo com a mensagem do chat. Um "sim" solto logo após a análise abre a prévia; a gravação vem do botão do card ou de "sim, pode distribuir".
+- **Limite conhecido:** o `kof.ui` não tem `role`/`aria-live`, então o indicador de resposta não é anunciado por leitores de tela.

@@ -33,6 +33,9 @@ $module = [IO.File]::ReadAllText($modulePath)
 $version = [IO.File]::GetLastWriteTimeUtc($modulePath).Ticks
 $index = $index.Replace('src="Default.mjs"', "src=`"Default.mjs?v=$version`"")
 $voiceBridge = '<script src="assets/voice_bridge.js"></script>'
+if (-not $index.Contains('assets/chat_interactions.css')) {
+    $index = $index.Replace('</head>', "  <link rel=`"stylesheet`" href=`"/assets/chat_interactions.css`">`r`n</head>")
+}
 if (-not $index.Contains($voiceBridge)) {
     $index = $index.Replace('</body>', "  $voiceBridge`r`n</body>")
 }

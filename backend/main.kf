@@ -1225,6 +1225,10 @@ String indexHtmlWithBundle(String webOut, String tag, String bundle) {
         html = html.substring(0, titleStart) + "<title>Organiza AI</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"assets/brand/organiza-simbolo.svg\">" + html.substring(titleEnd + 8)
     }
     html = html.replace("<body>", "<body bgcolor=\"#0A0D18\">")
+    // Camada responsiva e estilos do chat (mesma origem, liberada pela CSP).
+    if (html.indexOf("assets/chat_interactions.css") < 0) {
+        html = html.replace("</head>", "<link rel=\"stylesheet\" href=\"/assets/chat_interactions.css?v=" + tag + "\"></head>")
+    }
     // Ponte do anexo (+) e da voz: sem ela os dois botoes do chat ficam mortos. Garante a tag
     // mesmo quando o build local nao passou por scripts/prepare_qa_routes.ps1.
     if (html.indexOf("assets/voice_bridge.js") < 0) {
