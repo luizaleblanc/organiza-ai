@@ -1,4 +1,4 @@
-// Checagem dos bundles da UI por User-Agent (issue #48): celular e computador precisam receber 200.
+// Checagem da raiz e dos bundles da UI por User-Agent (issue #48): celular e computador precisam receber 200.
 // Uso, com o servidor no ar:  kof run scripts/test_viewport_bundles.kf
 // Outro endereco: variavel de ambiente BASE_URL (padrao http://localhost:8000).
 // Sai com codigo 1 se algum bundle falhar.
@@ -24,6 +24,7 @@ main() {
     var phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148"
     var desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
     var paths = listOf(
+        "/",
         "/Default.mjs",
         "/Default-mobile.mjs",
         "/Default-dev.mjs",
@@ -40,5 +41,5 @@ main() {
         println("Falhas: " + failures)
         process.exit(1)
     }
-    println("Todos os bundles responderam 200.")
+    println("A raiz e todos os bundles responderam 200.")
 }
