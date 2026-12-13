@@ -302,6 +302,8 @@ $env:KOF_WEB_OUT = "<pasta-de-saida>\web"   # e suba o backend como em docs/DEPL
 
 ## QA local
 
+**Bundles por dispositivo:** com o servidor no ar, `kof run scripts/test_viewport_bundles.kf` pede os arquivos da UI com User-Agent de celular e de computador e sai com erro se algum não responder (outro endereço: variável `BASE_URL`; padrão `http://localhost:8000`).
+
 O ambiente isolado de QA usa H2 persistente, dados sintéticos e nunca acessa serviços de produção:
 
 ```powershell
