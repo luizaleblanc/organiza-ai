@@ -1,0 +1,51 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 593 >>
+stream
+BT
+/F1 11 Tf
+14 TL
+50 780 Td
+(Fatura do Cartao Organiza Teste) Tj T*
+(Titular: Cliente Ficticio) Tj T*
+(Data de fechamento 03/12/2026) Tj T*
+(Vencimento 10/12/2026) Tj T*
+(Saldo anterior 1.020,00) Tj T*
+(10/11 Pagamento de fatura -1.020,00) Tj T*
+(04/11 Supermercado Bom Preco 312,45) Tj T*
+(07/11 Uber *Trip 23,90) Tj T*
+(12/11 Drogaria Sao Paulo 58,70) Tj T*
+(15/11 Netflix.com 55,90) Tj T*
+(18/11 Loja Renner 3/5 129,90) Tj T*
+(22/11 Restaurante Sabor Caseiro 86,00) Tj T*
+(25/11 Estorno Uber *Trip -23,90) Tj T*
+(28/11 IOF compra internacional 1,96) Tj T*
+(Total da fatura 644,91) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000885 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+982
+%%EOF

@@ -523,10 +523,19 @@ String buildGroundedDocumentReply(String userId, UserEntity? user, FinancialDocu
     var pixPfEvidence = ""
     var pjInflowDetails = ""
 
+    // Fatura de cartao que so fechou sem o pagamento da fatura anterior: esse pagamento nao e saida deste documento.
+    var paymentOutsideTotal = hasBillPaymentOutsideTotalText(docRow.warningsText)
+    // Estorno que anula compra desta mesma fatura: a compra conta pelo valor liquido e o estorno nao e entrada.
+    var refundNet = refundNetting(buildImportReviewFromRows(docRow, txRows).transactions())
     for (var r in txRows) {
         var rLower = r.descriptionRaw.toLowerCase()
         var evRef = "(doc " + docRow.filename + ", pág. " + String.valueOf(r.pageNum) + ", reg. " + String.valueOf(r.rowNum) + ")"
-        if (r.kind == "INCOME" || r.direction == "CREDIT") {
+        var netMinor = r.amountMinor - refundOffsetOf(refundNet, r.itemKey)
+        if (isExcludedBillPayment(r.kind, r.categoryRule, paymentOutsideTotal)) {
+            // fora das saidas e dos totais mostrados ao usuario
+        } else if (refundNet.matchedRefundIds().contains(r.itemKey) || (netMinor <= 0 && netMinor != r.amountMinor)) {
+            // estorno ja descontado, ou compra totalmente estornada
+        } else if (r.kind == "INCOME" || r.direction == "CREDIT") {
             if (r.categoryRule == "INCOME_PJ_NEEDS_REVIEW") {
                 pjInflowMinor = pjInflowMinor + r.amountMinor
                 var pjEntry = r.txDate + ": " + formatBrl(r.amountMinor) + " em " + r.descriptionNormalized + " " + evRef
@@ -540,28 +549,28 @@ String buildGroundedDocumentReply(String userId, UserEntity? user, FinancialDocu
             }
         } else {
             outflowCount = outflowCount + 1
-            outflowTotalMinor = outflowTotalMinor + r.amountMinor
+            outflowTotalMinor = outflowTotalMinor + netMinor
             if (r.kind == "PAYMENT") {
-                paymentMinor = paymentMinor + r.amountMinor
+                paymentMinor = paymentMinor + netMinor
                 if (paymentEvidence == "") {
                     paymentEvidence = evRef
                 }
             } else if (r.kind == "CARD_EXIT" || rLower.contains("pix crédito") || rLower.contains("pix credito")) {
-                cardExitMinor = cardExitMinor + r.amountMinor
+                cardExitMinor = cardExitMinor + netMinor
             } else if (r.kind == "PIX_OUT" || rLower.contains("pix enviado") || rLower.contains("envio de pix")) {
-                pixOutMinor = pixOutMinor + r.amountMinor
+                pixOutMinor = pixOutMinor + netMinor
             }
 
             if (r.categoryRule == "PIX_PF_NEEDS_REVIEW") {
-                pixPfMinor = pixPfMinor + r.amountMinor
+                pixPfMinor = pixPfMinor + netMinor
                 if (pixPfEvidence == "") {
                     pixPfEvidence = evRef
                 }
             } else if (r.reviewStatus == "CONFIRMED") {
-                confirmedMerchantMinor = confirmedMerchantMinor + r.amountMinor
+                confirmedMerchantMinor = confirmedMerchantMinor + netMinor
                 confirmedMerchantCount = confirmedMerchantCount + 1
                 if (merchantCount < 3) {
-                    var mItem = formatBrl(r.amountMinor) + " em " + r.descriptionNormalized + " " + evRef
+                    var mItem = formatBrl(netMinor) + " em " + r.descriptionNormalized + " " + evRef
                     if (merchantExamples == "") {
                         merchantExamples = mItem
                     } else {
@@ -571,7 +580,7 @@ String buildGroundedDocumentReply(String userId, UserEntity? user, FinancialDocu
                 }
             }
             if (sampleCount < 4) {
-                sampleLines = sampleLines + "- " + r.descriptionNormalized + ": " + formatBrl(r.amountMinor) + " " + evRef + "\n"
+                sampleLines = sampleLines + "- " + r.descriptionNormalized + ": " + formatBrl(netMinor) + " " + evRef + "\n"
                 sampleCount = sampleCount + 1
             }
         }

@@ -3061,6 +3061,12 @@ ParsedLineOutcome analyzeIndexedLine(IndexedLine line, String documentId, Int tx
     var installment = extractInstallmentToken(descRaw)
     var txId = documentId + "_tx_" + txSeq
     var evidence = CanonicalEvidence(line.page(), line.row(), clipSnippet(norm), null)
+    // O sinal se perde em absMinor; guardamos na regra o pagamento de fatura impresso negativo
+    // (na fatura de cartao e o pagamento da fatura anterior, credito que se anula com o saldo anterior).
+    var rule = match.rule()
+    if (kind == "PAYMENT" && minor < 0) {
+        rule = negativeBillPaymentRule()
+    }
     var cTx = CanonicalTransaction(
         txId,
         documentId,
@@ -3073,7 +3079,7 @@ ParsedLineOutcome analyzeIndexedLine(IndexedLine line, String documentId, Int tx
         kind,
         installment,
         match.category(),
-        match.rule(),
+        rule,
         match.confidence(),
         evidence,
         match.reviewStatus()
@@ -3472,6 +3478,10 @@ ImportReview buildImportReview(String documentId, String sha256, String sourceTy
 
     // Reconciliacao matematica exata em centavos (Long) sem misturar entradas de renda com saidas.
     var debitSumMinor: Long = 0
+    // Pagamento de fatura impresso negativo: no extrato e saida real e entra no total; na fatura de
+    // cartao ele se anula com o "Saldo anterior" e fica fora do "Total da fatura". So ele entra na
+    // segunda tentativa abaixo ("pagamento recebido" positivo nunca, para nao mascarar entrada).
+    var billPaymentMinor: Long = 0
     var outflowCount = 0
     var inflowCount = 0
     var nonZeroCount = 0
@@ -3490,6 +3500,9 @@ ImportReview buildImportReview(String documentId, String sha256, String sourceTy
                     debitSumMinor = debitSumMinor - m
                 } else {
                     debitSumMinor = debitSumMinor + m
+                    if (isNegativeBillPayment(tx.kind(), tx.categoryRule())) {
+                        billPaymentMinor = billPaymentMinor + m
+                    }
                 }
             }
         }
@@ -3506,6 +3519,9 @@ ImportReview buildImportReview(String documentId, String sha256, String sourceTy
         var declared = totals.get(totals.size - 1)
         if (debitSumMinor == declared.amountMinor()) {
             reconciled = true
+        } else if (billPaymentMinor > 0 && debitSumMinor - billPaymentMinor == declared.amountMinor()) {
+            reconciled = true
+            warnings.add(billPaymentOutsideTotalCode() + ": pagamento da fatura anterior (" + formatBrl(billPaymentMinor) + ") fica fora do total da fatura e nao conta como gasto")
         } else {
             reconciled = false
             warnings.add("RECONCILIATION_FAILED: soma extraida (" + formatBrl(debitSumMinor) + ") diverge do total declarado (" + formatBrl(declared.amountMinor()) + ")")
@@ -3789,11 +3805,137 @@ DocumentUploadResponse ingestFinancialDocument(String userId, String fileBase64,
     return DocumentUploadResponse(documentId, sha256, review.sourceType(), review.status(), existingDoc != null, review)
 }
 
+// ---------------------------------------------------------
+// Pagamento da fatura anterior fora do total (fatura de cartao)
+// ---------------------------------------------------------
+String negativeBillPaymentRule() {
+    return "BILL_PAYMENT_NEGATIVE_NEEDS_REVIEW"
+}
+
+String billPaymentOutsideTotalCode() {
+    return "BILL_PAYMENT_OUTSIDE_TOTAL"
+}
+
+Bool isNegativeBillPayment(String kind, String? rule) {
+    return kind == "PAYMENT" && rule != null && rule == negativeBillPaymentRule()
+}
+
+Bool hasBillPaymentOutsideTotal(List<String> warnings) {
+    for (var w in warnings) {
+        if (w.startsWith(billPaymentOutsideTotalCode())) {
+            return true
+        }
+    }
+    return false
+}
+
+// Mesma checagem sobre os avisos gravados no documento (um por linha).
+Bool hasBillPaymentOutsideTotalText(String warningsText) {
+    return warningsText.contains(billPaymentOutsideTotalCode())
+}
+
+// Verdadeiro quando a conferencia so fechou sem este pagamento: ele nao e saida nem gasto deste documento.
+Bool isExcludedBillPayment(String kind, String? rule, Bool paymentOutsideTotal) {
+    return paymentOutsideTotal && isNegativeBillPayment(kind, rule)
+}
+
+// Chave para casar estorno com compra: descricao em minusculas sem as palavras de estorno.
+// "Estorno Uber *Trip" e "Uber *Trip" dao a mesma chave "uber *trip".
+// Cashback nao entra: e bonus, nao cancela a compra.
+String refundMatchKey(String desc) {
+    var s = " " + desc.toLowerCase().trim() + " "
+    var words = listOf(" estorno de ", " estorno ", " reembolso de ", " reembolso ", " devolução de ", " devolucao de ", " devolução ", " devolucao ")
+    for (var w in words) {
+        s = s.replace(w, " ")
+    }
+    while (s.contains("  ")) {
+        s = s.replace("  ", " ")
+    }
+    return s.trim()
+}
+
+// Resultado do casamento estorno -> compra num documento.
+// offsets: por id da compra, quanto foi abatido. matchedRefundIds: estornos que acharam compra.
+class RefundNetting(
+    Map<String, Long> offsets,
+    List<String> matchedRefundIds
+)
+
+Long refundOffsetOf(RefundNetting n, String txId) {
+    var zero: Long = 0
+    return n.offsets().getOrDefault(txId, zero)
+}
+
+// Estorno abate a compra do mesmo documento com a mesma chave de descricao.
+// 1a passada: compra de valor igual ainda sem abatimento (a corrida estornada inteira).
+// 2a passada: abatimento parcial na primeira compra em que o estorno cabe.
+// Estorno sem compra correspondente (ex.: compra de outra fatura) nao abate nada.
+RefundNetting refundNetting(List<CanonicalTransaction> txs) {
+    var zero: Long = 0
+    var offsets: Map<String, Long> = mapOf()
+    var matched: List<String> = listOf()
+    for (var r in txs) {
+        var rm = r.amountMinor()
+        var key = refundMatchKey(r.descriptionRaw())
+        if (r.kind() == "REFUND" && rm != null && rm > 0 && key != "") {
+            var done = false
+            for (var p in txs) {
+                var pm = p.amountMinor()
+                if (!done && pm != null && pm == rm && !offsets.containsKey(p.id()) && isConfirmableOutflowTx(p) && refundMatchKey(p.descriptionRaw()) == key) {
+                    offsets.put(p.id(), rm)
+                    done = true
+                }
+            }
+            for (var p in txs) {
+                var pm = p.amountMinor()
+                if (!done && pm != null && isConfirmableOutflowTx(p) && refundMatchKey(p.descriptionRaw()) == key) {
+                    var already: Long = offsets.getOrDefault(p.id(), zero)
+                    if (already + rm <= pm) {
+                        offsets.put(p.id(), already + rm)
+                        done = true
+                    }
+                }
+            }
+            if (done) {
+                matched.add(r.id())
+            }
+        }
+    }
+    return RefundNetting(offsets, matched)
+}
+
+Long sumRefundOffsets(RefundNetting n) {
+    var total: Long = 0
+    for (var k in n.offsets().keys()) {
+        total = total + refundOffsetOf(n, k)
+    }
+    return total
+}
+
+Long sumRefundsMinor(List<CanonicalTransaction> txs) {
+    var total: Long = 0
+    for (var t in txs) {
+        var m = t.amountMinor()
+        if (t.kind() == "REFUND" && m != null && m > 0) {
+            total = total + m
+        }
+    }
+    return total
+}
+
 List<InvoiceTransaction> canonicalListToInvoiceTxs(List<CanonicalTransaction> canonical) {
+    return canonicalListToInvoiceTxs(canonical, false)
+}
+
+List<InvoiceTransaction> canonicalListToInvoiceTxs(List<CanonicalTransaction> canonical, Bool paymentOutsideTotal) {
     var out: List<InvoiceTransaction> = listOf()
+    var refundNet = refundNetting(canonical)
     for (var ctx in canonical) {
         var minor = ctx.amountMinor()
-        if (minor != null && minor > 0 && ctx.direction() != "CREDIT") {
+        if (minor != null) {
+            minor = minor - refundOffsetOf(refundNet, ctx.id())
+        }
+        if (minor != null && minor > 0 && ctx.direction() != "CREDIT" && !isExcludedBillPayment(ctx.kind(), ctx.categoryRule(), paymentOutsideTotal)) {
             var finalDate = ""
             var rawDate = ctx.date()
             if (rawDate != null && rawDate != "") {
@@ -3820,7 +3962,7 @@ InvoiceResult parseInvoicePdf(String b64) {
     var uploaded = ingestFinancialDocument("_legacy_", b64, null, false, false)
     var rev = uploaded.review()
     var rawText = buildRawTextFromReview(rev)
-    return InvoiceResult(1, rawText, canonicalListToInvoiceTxs(rev.transactions()))
+    return InvoiceResult(1, rawText, canonicalListToInvoiceTxs(rev.transactions(), hasBillPaymentOutsideTotal(rev.warnings())))
 }
 
 InvoiceParseResponse parseInvoiceForUser(String userId, String b64, String? filename) {
@@ -3830,7 +3972,7 @@ InvoiceParseResponse parseInvoiceForUser(String userId, String b64, String? file
     return InvoiceParseResponse(
         1,
         rawText,
-        canonicalListToInvoiceTxs(rev.transactions()),
+        canonicalListToInvoiceTxs(rev.transactions(), hasBillPaymentOutsideTotal(rev.warnings())),
         uploaded.documentId(),
         uploaded.sha256(),
         uploaded.sourceType(),
@@ -4032,10 +4174,15 @@ List<InvoiceConfirmTraceItem> buildConfirmTraceItemsFromReviewFiltered(ImportRev
     var traceItems: List<InvoiceConfirmTraceItem> = listOf()
     var docId = rev.documentId()
     var filterBySelection = !selectedTxIds.isEmpty()
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var passesSelection = !filterBySelection || selectedTxIds.contains(ctx.id())
         var m = ctx.amountMinor()
-        if (passesSelection && m != null && isConfirmableOutflowTx(ctx)) {
+        if (m != null) {
+            // Compra estornada nesta mesma fatura: grava so o que sobrou (estorno total = nao grava).
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
+        if (passesSelection && m != null && m > 0 && isConfirmableOutflowTx(ctx)) {
             var finalDesc = ctx.descriptionRaw()
             var normDesc = ctx.descriptionNormalized()
             if (normDesc != null && normDesc != "") {
@@ -4181,13 +4328,56 @@ List<TransactionOutput> confirmInvoiceItemsWithIdempotency(String userId, List<I
     if (docPeriod != "") {
         defaultIso = resolveTxIsoDate(null, docPeriod)
     }
+    // A tela manda o valor cheio de cada compra. Se esta fatura tem estorno de uma compra,
+    // aplica aqui o mesmo desconto do caminho pelo review (compra + descricao + valor cheio).
+    var offDescs: List<String> = listOf()
+    var offFull: List<Long> = listOf()
+    var offMinor: List<Long> = listOf()
+    var offUsed: List<Int> = listOf()
+    if (docIdVal != "") {
+        var offRev = lookupDocumentReview(docIdVal, userId).review()
+        if (offRev != null) {
+            var net = refundNetting(offRev.transactions())
+            for (var ctx in offRev.transactions()) {
+                var off = refundOffsetOf(net, ctx.id())
+                var cm = ctx.amountMinor()
+                if (off > 0 && cm != null) {
+                    var d = ctx.descriptionRaw()
+                    var nd = ctx.descriptionNormalized()
+                    if (nd != null && nd != "") {
+                        d = nd
+                    }
+                    offDescs.add(d.trim().toLowerCase())
+                    offFull.add(cm)
+                    offMinor.add(off)
+                }
+            }
+        }
+    }
     var traceItems: List<InvoiceConfirmTraceItem> = listOf()
     var idx = 0
     while (idx < items.size) {
         var it = items.get(idx)
         var itemSig = sha256HexOfString(it.description().trim().toLowerCase() + "|" + toCents(it.amount()) + "|" + it.category())
         var extRef = refPrefix + ":" + idx + ":" + itemSig.substring(0, 16)
-        traceItems.add(InvoiceConfirmTraceItem(it.description(), it.amount(), it.category(), docIdVal, 0, 0, extRef, defaultIso, null))
+        var amount = it.amount()
+        var hit = -1
+        var k = 0
+        while (k < offDescs.size) {
+            if (hit < 0 && !offUsed.contains(k) && offDescs.get(k) == it.description().trim().toLowerCase() && offFull.get(k) == toCents(it.amount())) {
+                hit = k
+            }
+            k = k + 1
+        }
+        var netMinor = toCents(amount)
+        if (hit >= 0) {
+            offUsed.add(hit)
+            netMinor = offFull.get(hit) - offMinor.get(hit)
+            amount = centsToReais(netMinor)
+        }
+        if (hit < 0 || netMinor > 0) {
+            traceItems.add(InvoiceConfirmTraceItem(it.description(), amount, it.category(), docIdVal, 0, 0, extRef, defaultIso, null))
+        }
         idx = idx + 1
     }
     return confirmInvoiceTraceItemsWithIdempotency(userId, traceItems, documentId)
@@ -4360,12 +4550,15 @@ IntentResult dispatchFinanceIntent(String authUserId, IntentRequest req) {
             return IntentResult("FALHA_EXTRACAO", intent, corrId, false, "Nao consegui extrair lancamentos validos desse arquivo. Envie um PDF digital com texto selecionavel ou me informe os gastos por texto.", revJson, listOf("FALHA_EXTRACAO"))
         }
         var sumMinor: Long = 0
+        var outsideTotal = hasBillPaymentOutsideTotal(rev.warnings())
         for (var tx in rev.transactions()) {
             var m = tx.amountMinor()
-            if (m != null && tx.direction() != "CREDIT") {
+            if (m != null && tx.direction() != "CREDIT" && !isExcludedBillPayment(tx.kind(), tx.categoryRule(), outsideTotal)) {
                 sumMinor = sumMinor + m
             }
         }
+        // Estorno que anula compra desta mesma fatura sai da soma (Uber 23,90 + estorno -23,90 = 0).
+        sumMinor = sumMinor - sumRefundOffsets(refundNetting(rev.transactions()))
         var msg = "Li o documento e identifiquei " + rev.extractedCount() + " lancamentos somando " + formatBrl(sumMinor) + ". Esse valor total confere antes de detalharmos seus gastos?"
         return IntentResult(rev.status(), intent, corrId, true, msg, revJson, listOf())
     }
@@ -4455,9 +4648,19 @@ IntentResult dispatchFinanceIntent(String authUserId, IntentRequest req) {
         var confirmedMinor: Long = 0
         var paymentMinor: Long = 0
         var pixPfMinor: Long = 0
+        var outsideTotal = hasBillPaymentOutsideTotal(rev.warnings())
+        var priorPaymentMinor: Long = 0
+        var refundNet = refundNetting(rev.transactions())
+        var refundMatchedMinor = sumRefundOffsets(refundNet)
+        var refundUnmatchedMinor = sumRefundsMinor(rev.transactions()) - refundMatchedMinor
         for (var ctx in rev.transactions()) {
             var m = ctx.amountMinor()
-            if (m != null && ctx.direction() != "CREDIT") {
+            if (m != null) {
+                m = m - refundOffsetOf(refundNet, ctx.id())
+            }
+            if (m != null && ctx.direction() != "CREDIT" && isExcludedBillPayment(ctx.kind(), ctx.categoryRule(), outsideTotal)) {
+                priorPaymentMinor = priorPaymentMinor + m
+            } else if (m != null && ctx.direction() != "CREDIT") {
                 totalMinor = totalMinor + m
                 if (ctx.kind() == "PAYMENT") {
                     paymentMinor = paymentMinor + m
@@ -4480,6 +4683,15 @@ IntentResult dispatchFinanceIntent(String authUserId, IntentRequest req) {
         var buckets = buildBudgetBuckets(model, salary)
         var analysis = InvoiceAnalysisResult(docId, totalMinor, confirmedMinor, paymentMinor, pixPfMinor, rev.reconciled(), true, rev.warnings(), buckets)
         var msg = "Analise fechada para o documento: total identificado de " + formatBrl(totalMinor) + ", com " + formatBrl(confirmedMinor) + " em estabelecimentos identificados, " + formatBrl(paymentMinor) + " em pagamentos de faturas e " + formatBrl(pixPfMinor) + " em Pix para pessoas fisicas aguardando sua confirmacao."
+        if (priorPaymentMinor > 0) {
+            msg = msg + " O pagamento da fatura anterior (" + formatBrl(priorPaymentMinor) + ") ficou fora do total: ele quita a fatura passada e nao e um gasto novo."
+        }
+        if (refundMatchedMinor > 0) {
+            msg = msg + " Estornos de " + formatBrl(refundMatchedMinor) + " ja foram descontados das compras correspondentes."
+        }
+        if (refundUnmatchedMinor > 0) {
+            msg = msg + " Ha " + formatBrl(refundUnmatchedMinor) + " em estornos sem compra correspondente nesta fatura; eles nao foram descontados e precisam da sua revisao."
+        }
         return IntentResult(rev.status(), intent, corrId, true, msg, json.encode(analysis), listOf())
     }
 
@@ -4606,10 +4818,15 @@ DocumentReclassifyResponse reclassifyDocumentTransactionsTo(String userId, Strin
     for (var r in rows) {
         if (cleanIds.contains(r.itemKey)) {
             matchedCount = matchedCount + 1
+            // Pagamento da fatura anterior mantem a marca: sem ela ele voltaria a contar como saida.
+            var rowRule = rule
+            if (isNegativeBillPayment(r.kind, r.categoryRule)) {
+                rowRule = r.categoryRule
+            }
             saveExtractedTransactionRow(ExtractedTransactionRow(
                 r.id, r.documentId, r.userId, r.itemKey, r.txDate, r.descriptionRaw, r.descriptionNormalized,
                 r.amountMinor, r.currency, r.direction, r.kind, r.installment,
-                validCat.name(), rule, 1.0, r.pageNum, r.rowNum, r.snippet, "CONFIRMED"
+                validCat.name(), rowRule, 1.0, r.pageNum, r.rowNum, r.snippet, "CONFIRMED"
             ))
         }
     }
@@ -4816,6 +5033,7 @@ ImportFlowSummary summarizeImportReview(ImportReview rev) {
     var refundMinor: Long = 0
     var pendingCount = 0
     var pendingMinor: Long = 0
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
@@ -4823,7 +5041,12 @@ ImportFlowSummary summarizeImportReview(ImportReview rev) {
         lines.add(FlowLine(ctx.id(), fc, m, ev.page(), ev.row(), ev.snippet(), ctx.descriptionRaw()))
         var v: Long = 0
         if (m != null) {
-            v = m
+            // Compra estornada na mesma fatura entra pelo valor liquido.
+            v = m - refundOffsetOf(refundNet, ctx.id())
+        }
+        if (fc == "ESTORNO" && refundNet.matchedRefundIds().contains(ctx.id())) {
+            // Estorno ja descontado da compra: nao aparece de novo como entrada.
+            fc = "ESTORNO_DESCONTADO"
         }
         if (fc == "RECEITA") {
             incomeCount = incomeCount + 1
@@ -4851,6 +5074,8 @@ ImportFlowSummary summarizeImportReview(ImportReview rev) {
         } else if (fc == "ESTORNO") {
             refundCount = refundCount + 1
             refundMinor = refundMinor + v
+        } else if (fc == "ESTORNO_DESCONTADO") {
+            // ja abatido no valor da compra correspondente
         } else {
             pendingCount = pendingCount + 1
             pendingMinor = pendingMinor + v
@@ -5556,9 +5781,13 @@ ChatInteractionPayload buildViewCategoriesPayload(ImportReview rev, ImportFlowSu
     var totalsByCode: Map<String, Long> = mapOf()
     var countsByCode: Map<String, Int> = mapOf()
     var zero: Long = 0
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
+        if (m != null) {
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
         if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0) {
             var code = sanitizeCategoryForConfirm(ctx.category())
             if (!orderedCodes.contains(code)) {
@@ -5632,11 +5861,12 @@ String invoicePreviewTopCategories(ImportReview rev) {
     var groups = rev.transactions().filter((ctx: CanonicalTransaction) -> isConfirmableOutflowTx(ctx)).groupBy((ctx: CanonicalTransaction) -> sanitizeCategoryForConfirm(ctx.category()))
     var codes = groups.keys().sorted()
     var totals: List<Long> = listOf()
+    var refundNet = refundNetting(rev.transactions())
     for (var code in codes) {
         var amount: Long = 0
         for (var ctx in groups.getOrDefault(code, listOf())) {
             var m = ctx.amountMinor()
-            if (m != null) { amount = amount + m }
+            if (m != null) { amount = amount + m - refundOffsetOf(refundNet, ctx.id()) }
         }
         totals.add(amount)
     }
@@ -6135,9 +6365,13 @@ InvoiceChatTurnResult? buildCategoryPreviewTurnBeforeSave(String userId, String?
     var s = summarizeImportReview(rev)
     var byCat: Map<String, Long> = mapOf()
     var zero: Long = 0
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
+        if (m != null) {
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
         if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0) {
             var catCode = sanitizeCategoryForConfirm(ctx.category())
             var ptName = categoryLabel(categoryOrNull(catCode))

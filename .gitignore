@@ -92,3 +92,6 @@ data/
 *.class
 System.Collections.Hashtable/
 System.Collections.Hashtable
+
+# QA local (scripts/qa.ps1): build, banco H2, logs e segredo JWT gerados
+work/
