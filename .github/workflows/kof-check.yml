@@ -6,7 +6,6 @@ name: KOF check
 #     ver docs/handoff/ANTIGRAVITY_HANDOFF.md, secao 1).
 # Instala o release Linux fixado em KOF_VERSION (a mesma fonte do Dockerfile), recusa prerelease e
 # confere o SHA256 publicado no release. Trocar a versao = commit proprio em KOF_VERSION.
-# O bff/ legado nao faz mais parte do gate.
 
 on:
   push:

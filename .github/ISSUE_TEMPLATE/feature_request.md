@@ -6,13 +6,13 @@ labels: enhancement
 ---
 
 **Contexto**
-Que problema isso resolve, ou que parte da missão do produto isso atende? (ver README.md, seção Diferenciais)
+Que problema isso resolve, ou que parte da missão do produto isso atende? (ver README.md, seção "O que o app faz")
 
 **Proposta**
 O que deveria ser implementado.
 
 **Módulo afetado**
-backend / bff / frontend
+backend / frontend
 
 **Alternativas consideradas**
 Se aplicável.

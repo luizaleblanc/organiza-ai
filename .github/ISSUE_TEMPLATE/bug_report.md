@@ -15,7 +15,7 @@ Passos para reproduzir o comportamento.
 O que deveria acontecer em vez disso.
 
 **Ambiente**
-- Módulo afetado: backend / bff / frontend
+- Módulo afetado: backend / frontend
 - Versão/branch:
 
 **Logs ou stack trace**

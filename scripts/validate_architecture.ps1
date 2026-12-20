@@ -29,16 +29,7 @@ if ($LASTEXITCODE -eq 0) {
     exit 1
 }
 
-Write-Host "`n2. Verificando Gateway Web e Autenticação (bff/*.kf)..." -ForegroundColor Yellow
-$bffCheck = & $javaExe -cp $cp dev.kof.cli.Main check bff
-if ($LASTEXITCODE -eq 0) {
-    Write-Host "   [OK] bff/*.kf (main, auth): 0 erros de compilação!" -ForegroundColor Green
-} else {
-    Write-Host "   [FALHA] bff/*.kf falhou no typecheck" -ForegroundColor Red
-    exit 1
-}
-
-Write-Host "`n3. Compilando Bytecode JVM Nativo (kof build backend)..." -ForegroundColor Yellow
+Write-Host "`n2. Compilando Bytecode JVM Nativo (kof build backend)..." -ForegroundColor Yellow
 & $javaExe -cp $cp dev.kof.cli.Main build backend --target jvm
 if ($LASTEXITCODE -eq 0) {
     Write-Host "   [OK] Bytecode JVM gerado com sucesso pelo Kof Compiler!" -ForegroundColor Green
@@ -47,7 +38,7 @@ if ($LASTEXITCODE -eq 0) {
     exit 1
 }
 
-Write-Host "`n4. Testando Inicialização Nativa e Endpoint /health (porta 3000)..." -ForegroundColor Yellow
+Write-Host "`n3. Testando Inicialização Nativa e Endpoint /health (porta 3000)..." -ForegroundColor Yellow
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $javaExe
 $psi.Arguments = "-cp build/classes Default.Main"
