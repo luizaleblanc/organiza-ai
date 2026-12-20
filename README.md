@@ -49,7 +49,7 @@ O Organiza AI ajuda a organizar os gastos a partir da renda de cada pessoa, seja
 | Banco de dados | MySQL 8.4 em produção; H2 em arquivo no desenvolvimento |
 | IA | OpenAI `gpt-4o-mini`; sem chave configurada, o chat usa respostas determinísticas |
 | Hospedagem | Render (app) e Aiven (banco) |
-| Compilador | Kof 0.6.6, fixado em [`KOF_VERSION`](KOF_VERSION) |
+| Compilador | Kof 0.8.1, fixado em [`KOF_VERSION`](KOF_VERSION) |
 
 ## Arquitetura
 
@@ -78,7 +78,7 @@ O primeiro backend, em Java e Spring Boot, foi substituído. O código dele cont
 | `frontend/` | Telas, componentes, núcleo da interface e assets |
 | `agents/` | Catálogo de agentes usado pelo coach |
 | `scripts/` | QA, testes de integração e benchmarks |
-| `tests/` | Teste de paridade com o backend antigo (hoje não executa) |
+| `tests/` | Teste de paridade com as regras do backend antigo |
 | `docs/` | Documentação técnica e de produto |
 | `.specs/` | Especificações das funcionalidades |
 
@@ -120,7 +120,7 @@ As variáveis de ambiente estão em [`.env.example`](.env.example). A subida do 
 | `scripts/test_gate5_finance_import.ps1` | Importação de faturas |
 | `kof run scripts/test_viewport_bundles.kf` | Raiz e arquivos da interface no celular e no computador, com o servidor no ar |
 
-Alguns scripts exigem um build prévio ou parâmetros. Os detalhes e resultados estão em [`docs/MVP1_HOMOLOGACAO.md`](docs/MVP1_HOMOLOGACAO.md).
+Alguns scripts exigem um build prévio ou parâmetros. Os resultados mais recentes e as falhas conhecidas estão em [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
 ## Estado do MVP 1
 
@@ -155,25 +155,24 @@ Afirmações sobre desempenho ou qualidade sem medição publicada devem ser lid
 |---|---|
 | Estado e próximos passos | [`PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) |
 | Contratos da API e testes | [`MVP1_HOMOLOGACAO.md`](docs/MVP1_HOMOLOGACAO.md) |
-| Decisões | [`DECISIONS.md`](docs/DECISIONS.md) · [`ARCHITECTURE_DECISIONS.md`](docs/ARCHITECTURE_DECISIONS.md) |
+| Decisões | [`DECISIONS.md`](docs/DECISIONS.md) |
 | Modelo de dados | [`DATA_MODEL.md`](docs/DATA_MODEL.md) |
 | Design System | [`DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) · [`FORM_WIDGETS.md`](docs/FORM_WIDGETS.md) |
 | Importação de faturas | [`IMPLEMENTATION_GUIDE.md`](docs/finance-import/IMPLEMENTATION_GUIDE.md) |
 | Comportamento do coach | [`AI_FINANCIAL_COACH_GUIDELINE.md`](docs/AI_FINANCIAL_COACH_GUIDELINE.md) |
 | Referência de KOF | [`KOF_REFERENCE.md`](docs/KOF_REFERENCE.md) · [`LLM_KOF_UI_GUIDELINES.md`](docs/LLM_KOF_UI_GUIDELINES.md) |
-| Histórico detalhado | [`HISTORICO_README_2026-12.md`](docs/HISTORICO_README_2026-12.md) |
 
 Protótipos: [Design System](https://claude.ai/artifact/JVjueTmHeJsnHLsow3LDVb) · [Desktop](https://claude.ai/artifact/64FYjX5UiveVxTtRGYurQP) · [Mobile](https://claude.ai/artifact/8b3jFV4BrGj4YkDQAwDvDF)
 
 ## Como contribuir
 
-Comece pelo [guia de contribuição](docs/CONTRIBUTING.md) e pelo [guia de issues](docs/ISSUES_GUIDE.md). Todos os participantes seguem o [Código de Conduta](docs/CODE_OF_CONDUCT.md).
+Comece pelo [guia de contribuição](docs/CONTRIBUTING.md) e pelas [issues abertas](https://github.com/luizaleblanc/organiza-ai/issues). Todos os participantes seguem o [Código de Conduta](docs/CODE_OF_CONDUCT.md).
 
 Você pode usar ferramentas de IA, com estas regras:
 
 - Commits, pushes, merges e deploys são decisões de pessoas, nunca de agentes.
 - Quem envia o código é responsável por revisá-lo e testá-lo.
-- Antes de gerar código `.kf`, o agente deve ler a pasta `training/` do [Kof4j](https://github.com/KofLang/Kof4j) e as [diretrizes para agentes](docs/AGENT_GUIDELINES.md).
+- Antes de gerar código `.kf`, o agente deve ler a pasta `training/` do [Kof4j](https://github.com/KofLang/Kof4j) e as [diretrizes do projeto](docs/LLM_KOF_UI_GUIDELINES.md).
 - Segredos, configurações locais de IA, builds e arquivos temporários não entram no repositório.
 
 ## Atualizações recentes
@@ -183,7 +182,8 @@ Você pode usar ferramentas de IA, com estas regras:
 - Removidos `bff/`, que o app não usava mais, e `archive/`, com o backend antigo. O conteúdo continua na tag `legacy/java-spring-boot`.
 - Scripts, templates e documentação ajustados à estrutura atual.
 - `.gitignore` sem regras duplicadas ou herdadas do projeto Java.
-- README resumido; a versão anterior foi preservada em `docs/`.
+- Kof atualizado do 0.6.6 para o 0.8.1.
+- README resumido e documentação reduzida ao que está em uso. As versões antigas continuam no histórico do Git.
 
 **13/12/2026: mais KOF no chat**
 

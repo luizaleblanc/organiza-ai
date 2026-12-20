@@ -268,7 +268,7 @@ foreach ($s in $summary) {
     $md.Add("| $($s.label) | $($s.successfulRuns)/$($s.runs) | $($s.time.median) | $($s.time.stddev) | $($s.time.min) | $($s.time.max) | $($s.bytesMedian) | $($s.errorCodes) |")
 }
 $md.Add("")
-$md.Add('`check-backend` falha hoje com `COMP002` (bug ASM COMPUTE_FRAMES do Kof4j, Issue #41): sem run bem-sucedido nao ha tempo a reportar. `check-frontend-*` rodam em copia sem `kof.toml` (PKG006 -- ver docs/BENCHMARKS.md); `-js` e o target real da UI, `-default` tipa para JVM.')
+$md.Add('`check-frontend-*` rodam em copia sem `kof.toml` (PKG006 -- ver docs/BENCHMARKS.md); `-js` e o target real da UI, `-default` tipa para JVM.')
 $md.Add("")
 $md.Add("## LOC e modulos")
 $md.Add("")

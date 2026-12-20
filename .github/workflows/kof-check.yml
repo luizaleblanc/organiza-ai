@@ -2,8 +2,7 @@ name: KOF check
 
 # Gate do codigo Kof em toda mudanca que toque backend/ ou frontend/:
 #   - backend: kof check + kof build --target jvm (o monolito KofLith que vai para o Render);
-#   - frontend: kof build --target js (o `kof check frontend` da PKG006 com o kof.toml na raiz;
-#     ver docs/handoff/ANTIGRAVITY_HANDOFF.md, secao 1).
+#   - frontend: kof build --target js (o `kof check frontend` da PKG006 com o kof.toml na raiz).
 # Instala o release Linux fixado em KOF_VERSION (a mesma fonte do Dockerfile), recusa prerelease e
 # confere o SHA256 publicado no release. Trocar a versao = commit proprio em KOF_VERSION.
 

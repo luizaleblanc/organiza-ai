@@ -13,10 +13,6 @@
 - **Context:** Com o **Monólito Modular KofLith** 100% unificado e homologado na porta 3000 (`backend/*.kf`) e o legado Java preservado na tag `legacy/java-spring-boot` (Issue #37), o foco do MVP 1 desloca-se para o fechamento ponta a ponta dos módulos da interface `kof.ui` (`frontend/*.kf`) em total fidelidade aos 3 artefatos finais do Design System (`JVjueTmHeJsnHLsow3LDVb` Design System, `64FYjX5UiveVxTtRGYurQP` Desktop, `8b3jFV4BrGj4YkDQAwDvDF` Mobile).
 - **Decision:** Reconstruir e integrar as telas e componentes em `frontend/` usando estritamente primitivas reais confirmadas no compilador Kof4j (`Window`, `View`, `Column`, `Row`, `Label`, `Button`, `Input`, `Canvas`, `Style`, `Color`, `Theme`), gerenciando estado e roteamento via campos `static` de classe (`AppState.currentScreen` + `window.bind(view)`), com funções top-level para cores (`Color(r,g,b)`) contornando o bug de inicialização estática no `Default.mjs`, e delegando lotes de tarefas para subagentes **Gemini Flash 3.6 (Effort Alto)** pré-treinados na pasta `training/` do Kof4j.
 
-## Handoff Snapshot
-- **Current Feature:** `mvp1-koflith-attack`
-- **Branch:** `main`
-- **Phase:** Batch 1 implemented (Issue #38, T1–T5) / Ready to execute Batch 2 (SDD 4-Phase Execution Plan generated in `.specs/features/mvp1-koflith-attack/` and `docs/MVP1_EXECUTION_PLAN.md`)
-- **Gate:** `kof check backend` (0 errors) + `kof check frontend` (0 errors) + `scripts/test_e2e_flow.ps1` (9/9 GREEN)
+## Estado atual
 
-
+Ver `docs/PROJECT_STATUS.md` e as issues do GitHub.

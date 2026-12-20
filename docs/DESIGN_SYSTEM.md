@@ -8,7 +8,7 @@ Este documento descreve o design system do app. Ele reproduz os três artefatos 
 | Desktop | https://claude.ai/artifact/64FYjX5UiveVxTtRGYurQP |
 | Mobile | https://claude.ai/artifact/8b3jFV4BrGj4YkDQAwDvDF |
 
-No código, os tokens ficam em `frontend/core/theme.kf`. O documento antigo, [`DESIGN_SYSTEM_LEGACY.md`](DESIGN_SYSTEM_LEGACY.md) em `docs/`, vale só como histórico. Quando os dois discordarem, este aqui prevalece.
+No código, os tokens ficam em `frontend/core/theme.kf`.
 
 ## 1. Fonte oficial da marca e do fundo
 
@@ -169,7 +169,7 @@ O artefato Desktop (`64FYjX5UiveVxTtRGYurQP`) define o tema claro em `body[data-
 - Cartões de "pulso" do dashboard: branco com borda azul translúcida e sombra leve (como o `.pulse-card` claro), sem o gradiente azul do escuro.
 - Escuro: três hex fora da paleta foram trocados pelos tokens (`#AAB9D3` por `secondary`, `#12141F` por `card`, `#FF6B85` por `danger`).
 
-**Contraste (WCAG, texto sobre fundo; mínimo 4,5:1)**, calculado por `work/lm/contrast.py`:
+**Contraste (WCAG, texto sobre fundo; mínimo 4,5:1)**:
 
 | texto | card #FFFFFF | bg #F8F9FC | ai-bubble #F1F3F9 | track #E5E7EB |
 |---|---|---|---|---|

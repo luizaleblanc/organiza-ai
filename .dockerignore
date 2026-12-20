@@ -22,4 +22,3 @@ out
 # Documentacao e infraestrutura local
 docs
 *.md
-compose.yml

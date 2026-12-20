@@ -32,7 +32,7 @@ Nenhum segredo entra na imagem nem no repositório (`.env` está no `.gitignore`
 ## Rodar e testar localmente (sem Docker)
 
 ```powershell
-# kof da versão em KOF_VERSION (hoje 0.6.6); veja docs/handoff/ANTIGRAVITY_HANDOFF.md, seção 2.1
+# kof da versão em KOF_VERSION
 kof check backend
 kof build backend --target jvm --output <pasta-fora-do-repo>\classes
 

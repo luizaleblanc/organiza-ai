@@ -251,7 +251,7 @@ aprofundando o "porquê" por trás das queixas quantitativas.
 ### 6. Do artigo à aplicação prática
 
 Após a publicação/consolidação do Artigo 2, os achados priorizados devem ser convertidos em
-itens de backlog rastreáveis (ver `ISSUES_GUIDE.md` e `ISSUES_BACKLOG_2026-09-08.md` neste
+itens de backlog rastreáveis (ver as issues deste
 repositório), com cada melhoria referenciando o gap de origem (Artigo 1) e a evidência
 empírica correspondente (categoria de review / achado do grupo focal), fechando o ciclo
 pesquisa → produto.
