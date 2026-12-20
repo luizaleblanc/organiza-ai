@@ -1,7 +1,7 @@
 # Guia de Implementação por Issue — Organiza AI (MVP 1 · Arquitetura Monolítica Modular KofLith)
 
 > Este documento traduz cada Issue ativa em [GitHub Issues (`luizaleblanc/organiza-ai/issues`)](https://github.com/luizaleblanc/organiza-ai/issues) em orientação concreta de implementação sobre a **Arquitetura Monolítica Modular (KofLith — 100% KOF)**.
-> O antigo backend em Java/Spring Boot foi arquivado em `archive/legacy-backend-java/` (Issue #37 fechada) apenas como *Ground Truth* histórico.
+> O antigo backend em Java/Spring Boot está preservado na tag `legacy/java-spring-boot` (Issue #37 fechada) apenas como *Ground Truth* histórico.
 
 ---
 

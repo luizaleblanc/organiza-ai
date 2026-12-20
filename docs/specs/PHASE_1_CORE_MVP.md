@@ -87,5 +87,5 @@ Toda a lógica de gateway HTTP, modelos de domínio, cálculo financeiro com pre
 Conforme homologado na suíte `scripts/test_e2e_flow.ps1` e na suíte de paridade diferencial `tests/parity_test.kf`:
 1. Health check respondendo 200 OK na porta 3000.
 2. Fluxo de ponta a ponta sem qualquer proxy intermediário (`backend/main.kf` + `frontend/main.kf`).
-3. Paridade de centavos e regras de negócio com o ground truth Java legado (`archive/legacy-backend-java/`).
+3. Paridade de centavos e regras de negócio com o ground truth Java legado (tag `legacy/java-spring-boot`).
 

@@ -1,6 +1,6 @@
 # 🚀 Plano de Ataque & Execution Plan — MVP 1 (Organiza IA · KofLith 100% KOF)
 
-> **Status Arquitetural:** Backend KofLith (`backend/*.kf`) 100% unificado e homologado em E2E na porta 3000 (`9/9 GREEN`); código legado Java arquivado em `archive/legacy-backend-java/` (Issue #37 fechada); Design System do MVP 1 fechado na tríade oficial do Claude Design.
+> **Status Arquitetural:** Backend KofLith (`backend/*.kf`) 100% unificado e homologado em E2E na porta 3000 (`9/9 GREEN`); código legado Java preservado na tag `legacy/java-spring-boot` (Issue #37 fechada); Design System do MVP 1 fechado na tríade oficial do Claude Design.
 > **Metodologia:** Spec-Driven Development (`tlc-spec-driven` v3.3.0 — validado contra `validate_spec.py` e `validate_tasks.py`) + SDLC Estrito em 4 Fases (`F1 Design` → `F2 Desenvolvimento` → `F3 Code Review` → `F4 Deploy`).
 > **Estratégia de Orquestração:** Delegação em 3 Lotes Sequenciais (*Phase-Aligned Batches*) para subagentes **Gemini Flash 3.6 (Effort Alto)** com protocolo obrigatório de treinamento prévio nas 7 categorias do corpus `KofLang/Kof4j/training`.
 
@@ -20,7 +20,7 @@ Todo agente e subagente escalado para o MVP 1 deve consultar as 3 fontes visuais
 
 ## 🧠 2. Protocolo Completo de Treinamento KOF (`KofLang/Kof4j/training`) para Subagentes Gemini Flash 3.6 (Effort Alto)
 
-Conforme a **Guideline de Uso de IA** do [`README.md`](../README.md), [`docs/CONTRIBUTING.md`](CONTRIBUTING.md) e [`docs/AGENT_GUIDELINES.md`](AGENT_GUIDELINES.md), nenhum subagente tem permissão para escrever uma única linha de `.kf` sem antes ingerir as **7 categorias oficiais** da pasta `training/` do repositório [KofLang/Kof4j](https://github.com/KofLang/Kof4j/tree/main/training) (disponível localmente em `c:\Users\luiza\OneDrive\Documentos\kof\Kof4j\training` e espelhada em [`docs/kof4j/`](kof4j/README.md), [`docs/KOF_REFERENCE.md`](KOF_REFERENCE.md), [`docs/KOF_WEB_REFERENCE.md`](KOF_WEB_REFERENCE.md) e [`docs/LLM_KOF_UI_GUIDELINES.md`](LLM_KOF_UI_GUIDELINES.md)).
+Conforme as regras de uso de IA do [`README.md`](../README.md#como-contribuir), [`docs/CONTRIBUTING.md`](CONTRIBUTING.md) e [`docs/AGENT_GUIDELINES.md`](AGENT_GUIDELINES.md), nenhum subagente tem permissão para escrever uma única linha de `.kf` sem antes ingerir as **7 categorias oficiais** da pasta `training/` do repositório [KofLang/Kof4j](https://github.com/KofLang/Kof4j/tree/main/training) (disponível localmente em `c:\Users\luiza\OneDrive\Documentos\kof\Kof4j\training` e espelhada em [`docs/kof4j/`](kof4j/README.md), [`docs/KOF_REFERENCE.md`](KOF_REFERENCE.md), [`docs/KOF_WEB_REFERENCE.md`](KOF_WEB_REFERENCE.md) e [`docs/LLM_KOF_UI_GUIDELINES.md`](LLM_KOF_UI_GUIDELINES.md)).
 
 ### 2.1. Síntese Canônica das 7 Subpastas de `KofLang/Kof4j/training`
 

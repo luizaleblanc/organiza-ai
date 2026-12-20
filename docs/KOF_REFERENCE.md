@@ -492,7 +492,7 @@ Button("+1", () -> {
 kof run --target=js frontend/main.kf
 
 # 3. Testar BFF:
-kof serve bff/main.kf --port 3000
+kof serve backend/main.kf --port 3000
 
 # 4. Testar backend:
 ./gradlew bootRun

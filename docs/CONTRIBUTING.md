@@ -6,7 +6,7 @@ Para mantermos o projeto organizado e escalável, todos os contribuidores devem 
 
 ## Arquitetura Monolítica Modular (KofLith) e Stack Tecnológica
 
-O **Organiza AI** adota especificamente uma **Arquitetura Monolítica Modular** batizada de **KofLith** (*Menos segregação, mais intenção*), 100% escrita e compilada na linguagem **KOF** (`Kof4j`). O antigo backend em Java/Spring Boot foi descontinuado do runtime e arquivado em `archive/legacy-backend-java/` (tag histórica `legacy/java-spring-boot`, Issue #37) apenas como referência científica (*Ground Truth*).
+O **Organiza AI** adota especificamente uma **Arquitetura Monolítica Modular** batizada de **KofLith** (*Menos segregação, mais intenção*), 100% escrita e compilada na linguagem **KOF** (`Kof4j`). O antigo backend em Java/Spring Boot foi descontinuado do runtime e preservado na tag histórica `legacy/java-spring-boot` (Issue #37) apenas como referência científica (*Ground Truth*).
 
 | Camada | Tecnologia | Descrição |
 |---|---|---|
@@ -14,7 +14,7 @@ O **Organiza AI** adota especificamente uma **Arquitetura Monolítica Modular** 
 | **Monólito Modular Backend** | KOF (`kof.web`, `backend/*.kf`) | Gateway HTTP nativo na porta `3000` (`main.kf`), autenticação JWT HS256 (`auth.kf`), entidades e contratos (`models.kf`), regras de negócio (`services.kf` — renda fixa/variável, envelopes, transações, tiers) e motor cognitivo do AI Coach + Pulso Diário + 6 modelos de orçamento adaptativos (`coach.kf`). |
 | **Monólito Modular Frontend** | KOF (`kof.ui`, `frontend/*.kf`) | Interface reativa Dual Viewport (Mobile `360×640` e Desktop `1280×800`) compilada para KofJS/JVM, organizada nos módulos `core/`, `components/` e `screens/`. |
 | **Banco de Dados** | MySQL no Render | Modelo relacional integrado (`docs/DATA_MODEL.md`), com suporte a execução in-memory/repositório KOF para desenvolvimento e testes E2E rápidos. |
-| **Código Legado (Arquivado)** | Java 17 / Spring Boot (Inativo) | Arquivado em `archive/legacy-backend-java/`. **Não compila nem faz parte do runtime.** Mantido apenas como histórico de paridade. |
+| **Código Legado (Arquivado)** | Java 17 / Spring Boot (Inativo) | Disponível na tag `legacy/java-spring-boot` (a pasta `archive/` foi removida em 20/12/2026). **Não compila nem faz parte do runtime.** Mantido apenas como histórico de paridade. |
 
 ```text
 organiza-ai/
@@ -35,8 +35,6 @@ organiza-ai/
   scripts/                 # Automação E2E (test_e2e_flow.ps1) e Benchmarks (benchmark_kof.ps1)
   .specs/                  # Especificações SDD 4-Fases (STATE.md, features/mvp1-koflith-attack/)
   docs/                    # Documentação técnica, Design System, Benchmarks e corpus Kof4j
-  archive/
-    legacy-backend-java/   # Backend Java/Spring Boot arquivado (somente referência histórica)
 ```
 
 ---

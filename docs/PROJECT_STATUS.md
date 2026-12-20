@@ -4,7 +4,7 @@
 > Fase atual: 3 -- **Arquitetura Monolítica Modular (KofLith)** 100% Nativa sobre a JVM e KofJS (Issue #37 concluída: legado Java arquivado)
 
 ## Estado do Backend (ATUAL — Monólito Modular Puro KOF)
-- Java: 17 -- **arquivado** em `archive/legacy-backend-java/` (tag histórica `legacy/java-spring-boot`), não faz mais parte do build do projeto. Preservado só como Ground Truth histórico.
+- Java: 17 -- **arquivado** na tag histórica `legacy/java-spring-boot` (a pasta `archive/` foi removida em 20/12/2026), não faz mais parte do build do projeto. Preservado só como Ground Truth histórico.
 - Monólito Modular KOF (`backend/*.kf`): **100% dos módulos de domínio unificados**, operando de forma autônoma e exclusiva (sem o backend Java) com separação modular estrita:
   - `backend/models.kf`: Módulo de Entidades, Records e Enums com tipos monetários de 64 bits (`Double`) — `kof check` OK.
   - `backend/services.kf`: Módulo de Repositórios e Serviços Core (User, Transaction, Budget, Envelope, VariableIncome, Tier) — `kof check` OK.
@@ -17,7 +17,7 @@
 
 
 ## Estado do Frontend + BFF (ATUAL)
-- BFF em KOF (`kof.web`, `bff/*.kf`): concluído -- health check, rotas públicas, middleware JWT, rotas protegidas e rota de tier-status. (Integrado no monólito `backend/main.kf` na porta 3000).
+- BFF em KOF (`kof.web`, `bff/*.kf`): concluído -- health check, rotas públicas, middleware JWT, rotas protegidas e rota de tier-status. (Integrado no monólito `backend/main.kf` na porta 3000; o diretório `bff/` foi removido em 20/12/2026 e segue no histórico do Git e na tag `legacy/java-spring-boot`).
 - Frontend em KOF (`kof.ui`, `frontend/*.kf`): **BASELINE LIMPA PÓS-AUDITORIA DE COMPILADOR** -- Os arquivos com componentes alucinados (`Router`, `Component`, `Spacer`) foram expurgados no commit `5d58ca9150` para garantir compilação 100% real em `--target=js`. Atualmente contém `frontend/main.kf` e `frontend/core/theme.kf`, prontos para a reconstrução modular das 11 telas no Execution Plan do MVP 1.
 - Design System (MVP 1 Fechado): **CONCLUÍDO** -- `DESIGN_SYSTEM.md` atualizado com a tríade oficial de artefatos do Claude Design:
   - **Design System:** `https://claude.ai/artifact/JVjueTmHeJsnHLsow3LDVb`
@@ -117,7 +117,7 @@
 
 ## Decisões tomadas
 - Frontend + BFF em KOF (kof.ui / kof.web)
-- Backend migrado de Java/Spring Boot para monólito KOF (`backend/*.kf`); Java arquivado em `archive/legacy-backend-java/` (Issue #37)
+- Backend migrado de Java/Spring Boot para monólito KOF (`backend/*.kf`); Java preservado na tag `legacy/java-spring-boot` (Issue #37)
 - 6 modelos de orçamento adaptativos, selecionados automaticamente no onboarding
 - Monetização: freemium (R$9,90/mês premium)
 - Dashboard é a interface principal; entrada por voz é opcional
