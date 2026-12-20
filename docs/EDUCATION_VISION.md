@@ -4,7 +4,7 @@
 > propor como transformar a lógica de negócio que **já existe** no app (modelos
 > adaptativos, pulso diário, buckets, renda variável, Kakeibo) na própria
 > ferramenta de educação financeira -- em vez de construir uma trilha de
-> cursos separada. Serve de insumo para `docs/ISSUES_GUIDE.md` quando os itens
+> cursos separada. Serve de insumo para issues do GitHub quando os itens
 > abaixo forem aprovados e virarem issues.
 
 ## Tese central
@@ -57,7 +57,7 @@ já existe e já foi validada) com alto potencial de diferenciação de produto.
 
 ## Backlog proposto
 
-Organizado como épicos, no mesmo formato de `docs/ISSUES_GUIDE.md` (para
+Organizado como épicos, no mesmo formato de issues do GitHub (para
 poder virar issues diretamente quando aprovado). Números de issue não são
 reservados -- são só uma sugestão de sequência.
 
@@ -136,7 +136,7 @@ como só mais um modelo de orçamento.
 1. Nova entidade `KakeiboReflectionEntity` (`id`, `userId`, `weekStart`,
    `answers` -- as 4 respostas, `createdAt`) em `mod_ai_coach` ou um novo
    `mod_kakeibo` -- decisão de escopo (perguntar ao maintainer antes,
-   seguindo o padrão já usado na issue #6 do `docs/ISSUES_GUIDE.md` para
+   seguindo o padrão já usado na issue #6 do issues do GitHub para
    sobreposição conceitual).
 2. Gatilho real: Spring Scheduler (`@Scheduled`, semanal) que verifica
    usuários com `budgetModel = KAKEIBO` sem reflexão na semana corrente, e

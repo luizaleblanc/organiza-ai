@@ -1,94 +1,39 @@
-HELP.md
-.gradle
-build/
-benchmarks/results/
-!gradle/wrapper/gradle-wrapper.jar
-!**/src/main/**/build/
-!**/src/test/**/build/
-
-### STS ###
-.apt_generated
-.classpath
-.factorypath
-.project
-.settings
-.springBeans
-.sts4-cache
-bin/
-!**/src/main/**/bin/
-!**/src/test/**/bin/
-
-### IntelliJ IDEA ###
-.idea
-*.iws
-*.iml
-*.ipr
-out/
-!**/src/main/**/out/
-!**/src/test/**/out/
-
-### NetBeans ###
-/nbproject/private/
-/nbbuild/
-/dist/
-/nbdist/
-/.nb-gradle/
-
-### VS Code ###
-.vscode/
-
-### Claude Code ###
-.claude/
-.kof_preview/
-
-### Agent Skills (npx @tech-leads-club/agent-skills) ###
-.agent/
-.agents/
-
-# Variaveis de Ambiente
-.env
-
-# Node (nao deveria existir na raiz do backend, mas por seguranca)
-node_modules/
-
-# Build e arquivos gerados
-build/
-.gradle/
-*.zip
-organiza-ia-skills/
-organiza-ia-docs/
-organiza-ia-plano/
-
-# Build e dependencias
-build/
-.gradle/
-node_modules/
-
-# Arquivos gerados pelo plano
-organiza-ia-skills/
-organiza-ia-docs/
-organiza-ia-plano/
-*.zip
-
-# Env
+# Segredos
 .env
 .env.local
 
-# IDE
+# Build e artefatos
+build/
+out/
+bin/
+dist/
+.kof_preview/
+benchmarks/results/
+*.class
+*.log
+*.zip
+
+# Banco local (H2 em arquivo; ver backend/store.kf)
+data/
+
+# Área de trabalho local
+work/
+
+# Dependências de ferramentas
+node_modules/
+.gradle/
+
+# IDEs
 .idea/
 *.iml
 .vscode/
 
-# Legado Next.js/Node (removido, ver CLAUDE.md)
-frontend-voice/
+# Ferramentas de IA (locais)
 .claude/
+.agent/
+.agents/
+.antigravity/
+.cursor/
+.copilot/
 CLAUDE.md
-CLAUDE.md
-
-# Banco local de desenvolvimento (H2 em arquivo; ver backend/store.kf)
-data/
-
-# Artefatos compilados e pastas temporárias locais
-*.class
-System.Collections.Hashtable/
-System.Collections.Hashtable
+.github/modernize/
