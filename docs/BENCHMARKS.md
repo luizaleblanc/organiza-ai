@@ -2,7 +2,7 @@
 
 Este documento descreve a metodologia do pipeline de benchmarks do Organiza AI,
 criado para embasar empiricamente as hipóteses de performance/DX citadas em
-`README.md` ("Laboratório Científico e Transparência"), em vez de tratá-las
+`README.md` (seção "Pesquisa"), em vez de tratá-las
 como fato de marketing. Alimenta as hipóteses **H2** (concisão) e **H4**
 (build/runtime) do protocolo de validação científica ([Issue #42](https://github.com/luizaleblanc/organiza-ai/issues/42)).
 
@@ -23,6 +23,14 @@ padrão amostral (n−1), mínimo e máximo**:
 | `build-bff-jvm` | `kof build bff --target jvm` | Build JVM a frio do gateway + bytes de `build/classes` |
 | LOC/módulos | contagem de `.kf`/`.java` | Sem linhas em branco nem comentários `//` |
 | Memória (best-effort) | Working Set do `bff/` compilado | Repouso e sob carga em `/health` |
+
+> **Atualização de 20/12/2026:** `bff/` e o legado Java saíram do repositório (o
+> código segue na tag `legacy/java-spring-boot`). Por isso o script não mede mais
+> `build-bff-jvm`, os LOC de `bff/` e do legado nem a memória de runtime. As linhas
+> `build-bff-jvm`, LOC/módulos (para `bff/` e legado) e Memória acima descrevem a
+> metodologia original e ficam como registro; a execução atual cobre
+> `check-backend`, `check-frontend-*`, `build-frontend-js` e os LOC de `backend/` e
+> `frontend/`.
 
 O relatório registra o **ambiente** (versão do `kof`, JDK, SO, CPU e commit) para
 reprodutibilidade.
@@ -52,7 +60,9 @@ repositório (mudam a cada execução; ver `.gitignore`). Só a tabela resumo ab
 ## Resultados de referência
 
 Kof `0.5.0-beta` · OpenJDK 25.0.3 · Windows 11 · Intel Core Ultra 5 115U · 3 repetições
-· commit `b32306f` (28/09/2026).
+· commit `b32306f` (28/09/2026). Estes resultados incluem `build-bff-jvm`, `bff/` e
+o legado Java, que saíram da medição em 20/12/2026 (ver a nota acima); seguem aqui
+como registro histórico.
 
 | Passo | OK | Mediana (ms) | Desvio (ms) | Min–Max (ms) | Bytes |
 |---|---|---|---|---|---|
@@ -91,7 +101,8 @@ Kof `0.5.0-beta` · OpenJDK 25.0.3 · Windows 11 · Intel Core Ultra 5 115U · 3
   `PKG006`; `kof build`/`run` usam a pasta do `main.kf` e funcionam. Por isso o
   script mede o typecheck do frontend numa **cópia temporária sem `kof.toml`**
   (a cópia fica fora do tempo medido).
-- **Memória sob carga indisponível hoje**, por dois bloqueios distintos do Kof4j:
+- **Memória sob carga indisponível** (registro histórico: a medição foi removida do
+  script em 20/12/2026, junto com o `bff/`), por dois bloqueios distintos do Kof4j:
   (1) `java -cp build/classes Default.Main` do `bff/` exige runtime JavaFX
   ausente; (2) `kof serve bff/main.kf` numa cópia sem `kof.toml` falha com
   `NoClassDefFoundError: AuthClaims` (o `import middleware.*` não é carregado).

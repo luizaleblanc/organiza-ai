@@ -775,12 +775,50 @@ loadChat() {
     ChatUi.loading = false
 }
 
+// Frase do indicador de "pensando", conforme o que o usuário pediu.
+String thinkingText(String text) {
+    val t = text.trim().toLowerCase()
+    if (t.contains("analise o documento") || t.contains("analise a fatura") || t.contains("resumo da fatura")
+        || t.contains("o que tem na fatura") || (t.contains("fatura ") && t.contains("enviada:"))) {
+        return "Identificando suas movimentações..."
+    }
+    if (t.contains("pode distribuir") || t.contains("pode salvar") || t.contains("confirmar importação")
+        || t.contains("confirmar importacao") || t.contains("salvar nas caixinhas")
+        || t.contains("salva nas caixinhas") || t == "confirmo") {
+        return "Salvando suas informações..."
+    }
+    if (t.contains("entender meus gastos") || t.contains("entender melhor meus gastos") || t.contains("?")
+        || t.contains("o que é") || t.contains("o que e") || t.contains("o que são")
+        || t.contains("como funciona") || t.contains("por que") || t.contains("porque") || t.contains("explica")) {
+        return "Preparando uma explicação..."
+    }
+    if (t.contains("revisar movimentações") || t.contains("revisar movimentacoes") || t.contains("ver meus gastos")
+        || t.contains("conferir") || t.contains("validar") || t.contains("corrigir uma informação")
+        || t.contains("corrigir uma informacao")) {
+        return "Conferindo os valores..."
+    }
+    if (t.contains("caixinha")) {
+        return "Preparando suas caixinhas..."
+    }
+    return "Organizando seus gastos..."
+}
+
+// Cards determinísticos chegam em poucos ms: as ondas ficam no mínimo 700 ms
+// para a pessoa ver o trabalho (exceção registrada à spec §3).
+holdThinkingWaves(Long startedAt) {
+    val left = 700 - (time.now() - startedAt)
+    if (left > 0) {
+        time.sleep(left as Int)
+    }
+}
+
 // Envia uma mensagem. Sucesso: grava as duas bolhas e o contador. 402 (texto do
 // limite): bloqueia o envio. Outro {"error"}: mostra a mensagem do backend.
 // 503/rede: mensagem fixa. Nos erros o rascunho fica para tentar de novo.
 sendChatMessage(String text) {
     ChatUi.error = ""
     try {
+        val startedAt = time.now()
         val body = apiPost("/api/chat/message", json.encode(ChatMessageRequest(text)))
         if (isApiError(body)) {
             ChatUi.draft = text
@@ -798,6 +836,9 @@ sendChatMessage(String text) {
             }
         } else {
             val r = json.decode<ChatReplyResponse>(body)
+            if (r.interaction() != null) {
+                holdThinkingWaves(startedAt)
+            }
             chatAppend("USER", chatEncode(text))
             chatAppend("ASSISTANT", chatEncode(r.reply()))
             ChatUi.interactionJson = ""

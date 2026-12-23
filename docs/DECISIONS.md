@@ -3,7 +3,7 @@
 > Log de decisões arquiteturais e de negócio (ADR - Architecture/business Decision Records).
 > Cada entrada documenta uma decisão que afeta o ciclo de vida do software: por que foi tomada, quais alternativas existiam, e quais as consequências (o que fica mais fácil, o que fica mais difícil, o que fica pendente).
 >
-> **Regra de manutenção:** este arquivo é atualizado a cada commit relevante e ao final de cada fase (`docs/specs/PHASE_X_*.md`). Toda decisão nova ganha uma entrada; decisões supersedidas são marcadas como tal, nunca apagadas — preserva-se o histórico do porquê.
+> **Regra de manutenção:** este arquivo é atualizado a cada commit relevante e ao final de cada fase. Toda decisão nova ganha uma entrada; decisões supersedidas são marcadas como tal, nunca apagadas — preserva-se o histórico do porquê.
 
 Formato de cada entrada:
 

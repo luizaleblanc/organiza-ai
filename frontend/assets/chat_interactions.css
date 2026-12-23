@@ -1,97 +1,52 @@
 /* Organiza AI chat interaction template.
    Tokens and typography follow docs/DESIGN_SYSTEM.md and frontend/core/theme.kf
    (official artifact JVjueTmHeJsnHLsow3LDVb). */
-@keyframes organizaWavePulse {
-        0%, 100% {
-          transform: translate3d(-1.5px, 0.5px, 0);
-          opacity: 0.6;
-        }
-        50% {
-          transform: translate3d(2.5px, -1.5px, 0);
-          opacity: 1;
-        }
-      }
-      @keyframes organizaWaveFloat {
-        0%, 100% {
-          transform: translate3d(0, 0.5px, 0);
-        }
-        50% {
-          transform: translate3d(0, -1.5px, 0);
-        }
-      }
-      @keyframes organizaFadeIn {
-        from { opacity: 0; transform: translateY(2px); }
-        to { opacity: 1; transform: translateY(0); }
-      }
-      .organiza-thinking-bubble {
-        display: inline-flex;
-        align-items: center;
-        gap: 12px;
-        max-width: 86%;
-        box-sizing: border-box;
-        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-        transition: opacity 150ms ease;
-      }
-      .organiza-wave-icon {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-        animation: organizaWaveFloat 2.2s ease-in-out infinite;
-      }
-      .organiza-wave-line {
-        transform-box: fill-box;
-        transform-origin: center;
-        animation: organizaWavePulse 1.6s ease-in-out infinite;
-      }
-      .organiza-wave-line-1 { animation-delay: 0s; }
-      .organiza-wave-line-2 { animation-delay: 0.22s; }
-      .organiza-wave-line-3 { animation-delay: 0.44s; }
-      .organiza-thinking-text {
-        font-style: italic;
-        font-size: 0.96rem;
-        line-height: 1.4em;
-        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .organiza-wave-icon,
-      .organiza-wave-line { animation: none !important; transition: none !important; }
-        .organiza-thinking-bubble { animation: none !important; transition: none !important; }
-      }
+@keyframes organizaFadeIn {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
-      /* Painel interativo do chat (Organiza AI Design System) */
-#chat-interactive-panel {
-        align-self: stretch;
-        width: 100%;
-        max-width: 100%;
-        box-sizing: border-box;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        animation: organizaFadeIn 160ms ease-out;
-        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      }
-      .organiza-wave-mark {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-      }
+/* Indicador de resposta (KOF): o atraso de 120 ms evita piscar em respostas instantâneas. */
+#chat-typing {
+  flex-shrink: 0;
+  animation: organizaFadeIn 150ms ease 120ms both;
+}
 
-      /* Entradas & Saidas split grid */
+/* Bolha de espera da ponte: leitura de anexo e captação de voz. */
+.organiza-thinking-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  align-self: flex-start;
+  flex-shrink: 0;
+  max-width: 86%;
+  box-sizing: border-box;
+  padding: 16px 20px;
+  border-radius: 20px 20px 20px 4px;
+  background: #1A1F3A;
+  color: #7B8EAD;
+  font-size: 1rem;
+  line-height: 1.4em;
+  font-style: italic;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.organiza-thinking-bubble.organiza-light { background: #E5E7EB; color: #4B5563; }
 
-      /* Education callout & expandable details */
+#chat-attachment-status {
+  align-self: flex-start;
+  padding: 0 8px;
+  font-size: 0.8125rem;
+  color: #7B8EAD;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+#chat-attachment-status.error { color: #FF4A6E; }
 
-      /* 4 full-width vertical stylized action buttons */
-
-      /* Reusable multi-select checkboxes & subcards */
-      @media (max-width: 639px) {
-        .organiza-thinking-bubble,
-      #chat-typing,
-      #chat-ocr-thinking {
-          max-width: 86% !important;
-        }
-      }
+@media (max-width: 639px) {
+  #chat-typing { max-width: 86% !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #chat-typing { animation: none; }
+}
 
 /* ==========================================================================
    Camada responsiva global (mobile-first)
@@ -182,7 +137,7 @@
     padding: 12px 14px !important;
     font-size: 1rem !important;
   }
-  [id^="chat-interaction-"][id$="-card"], #chat-interactive-panel { max-width: 100% !important; }
+  [id^="chat-interaction-"][id$="-card"] { max-width: 100% !important; }
   #chat-reg-actions, #chat-rev-actions { flex-direction: column !important; align-items: stretch !important; }
   #chat-reg-actions > *, #chat-rev-actions > * { width: 100% !important; }
 }

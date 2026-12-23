@@ -1,7 +1,7 @@
 # Guia de Deploy — Organiza IA (backend Kof)
 
 Este guia cobre o deploy do **backend Kof** (`backend/*.kf`, monólito KofLith) no **Render** via Docker.
-O backend Spring Boot foi arquivado em `archive/` e não é mais publicado; o guia antigo dele está no histórico do Git.
+O backend Spring Boot foi removido do repositório (o código está na tag `legacy/java-spring-boot`) e não é mais publicado; o guia antigo dele está no histórico do Git.
 
 > **Estado atual (12/10/2026):** todos os dados ficam no banco (`backend/store.kf`, `kof.orm`). Em produção o banco é
 > **MySQL 8.4 na Aiven** (database `organiza_kof`). A imagem foi construída e testada localmente contra a Aiven: E2E
@@ -32,7 +32,7 @@ Nenhum segredo entra na imagem nem no repositório (`.env` está no `.gitignore`
 ## Rodar e testar localmente (sem Docker)
 
 ```powershell
-# kof da versão em KOF_VERSION (hoje 0.6.6); veja docs/handoff/ANTIGRAVITY_HANDOFF.md, seção 2.1
+# kof da versão em KOF_VERSION
 kof check backend
 kof build backend --target jvm --output <pasta-fora-do-repo>\classes
 

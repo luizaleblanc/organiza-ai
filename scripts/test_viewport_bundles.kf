@@ -1,0 +1,45 @@
+// Checagem da raiz e dos bundles da UI por User-Agent (issue #48): celular e computador precisam receber 200.
+// Uso, com o servidor no ar:  kof run scripts/test_viewport_bundles.kf
+// Outro endereco: variavel de ambiente BASE_URL (padrao http://localhost:8000).
+// Sai com codigo 1 se algum bundle falhar.
+
+// http.get lanca String em resposta fora de 2xx e em erro de conexao (http.send so existe depois do 0.6.6).
+Int checkBundle(String base, String path, String device, String agent) {
+    try {
+        http.get(base + path, "User-Agent: " + agent)
+        println("OK    " + path + " (" + device + ")")
+        return 0
+    } catch (String e) {
+        println("FALHA " + path + " (" + device + "): " + e)
+        return 1
+    }
+}
+
+main() {
+    var base = "http://localhost:8000"
+    var fromEnv = config.env("BASE_URL")
+    if (fromEnv != null && fromEnv.trim() != "") {
+        base = fromEnv.trim()
+    }
+    var phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148"
+    var desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+    var paths = listOf(
+        "/",
+        "/Default.mjs",
+        "/Default-mobile.mjs",
+        "/Default-dev.mjs",
+        "/Default-qa-login.mjs",
+        "/Default-qa-cadastro.mjs",
+        "/Default-qa-onboarding.mjs"
+    )
+    var failures = 0
+    for (var path in paths) {
+        failures = failures + checkBundle(base, path, "celular", phone)
+        failures = failures + checkBundle(base, path, "computador", desktop)
+    }
+    if (failures > 0) {
+        println("Falhas: " + failures)
+        process.exit(1)
+    }
+    println("A raiz e todos os bundles responderam 200.")
+}

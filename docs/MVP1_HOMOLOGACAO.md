@@ -2,7 +2,7 @@
 
 > Inspeção de 16/10/2026 sobre `HEAD = dddde36`, com `kof 0.6.3` (kof.jar sha256 `7aa835b0…7bd9`) e JDK 25.0.3.
 > Os gates rodaram num clone limpo (`%TEMP%\oa-insp`, 0 arquivos alterados). Nada foi escrito na Aiven nem no Render.
-> Legado: `archive/legacy-backend-java/src/main/java/com/organiza/` (abaixo, `L/`). Kof: `backend/*.kf`.
+> Legado: tag `legacy/java-spring-boot`, pasta `src/main/java/com/organiza/` (abaixo, `L/`). Kof: `backend/*.kf`.
 
 ## 1. Resumo executivo
 
@@ -39,7 +39,7 @@ A corrida de cadastro está protegida: com 8 POSTs simultâneos para o mesmo e-m
 Legenda: ✅ homologado (rota + lógica equivalente + persistido + teste real) · ⚠️ parcial · ❌ ausente.
 Os números de teste se referem a `scripts/test_e2e_flow.ps1` (E2E) e `scripts/test_restart.ps1` (RST).
 
-> O legado **não tem `src/test`** no `archive/`. Por isso a especificação de comportamento veio do código Java, e não de testes. O `tests/parity_test.kf` também não executa: `kof test` compila cada arquivo isoladamente, como diz o cabeçalho do próprio arquivo.
+> O legado **não tem `src/test`** na tag `legacy/java-spring-boot`. Por isso a especificação de comportamento veio do código Java, e não de testes. O `tests/parity_test.kf` também não executa: `kof test` compila cada arquivo isoladamente, como diz o cabeçalho do próprio arquivo.
 
 ### 2.1 Endpoints
 
@@ -343,7 +343,7 @@ G-BOOT-DOWN exit=1, senha no log: 0 · migração name: dump idêntico (H2 e MyS
 | `GET /api/budgets/balance` | 9 | `GetBalanceOutput` do legado, com `totalSpent` e `notAllocated` preenchidos |
 | `GET /api/envelopes/overview` | 11 | `[{id, categoryName, bucket, limitAmount, spentThisMonth, percent, status}]`. `status`: `ESTOURADA` se o gasto do mês passa do limite, `ALERTA` acima de 80%, senão `EM_DIA` (no design, 80% = Em dia, 90% = Alerta, 120% = Estourada). `bucket` é o gravado na caixinha (B4) ou, se ausente, o derivado da categoria |
 | `POST /api/envelopes` (B4) | 10/11 | `{categoryName, limitAmount, bucket?}`. `bucket` opcional; se vier, tem de ser um nome de bucket do modelo atual do usuário (ex.: `Necessidades`, `Desejos`, `Futuro` no 50/30/20). Fora do modelo ou `""` = 400 `Bucket inválido para o seu modelo: X`. Resposta inclui `bucket` (null se ausente). Banco antigo ganha `enveloperow.bucket` no boot (`migrateEnvelopeBucketColumn`) |
-| `POST /api/invoices/confirm` (B3) | fatura | ver README, seção Leitura de fatura PDF |
+| `POST /api/invoices/confirm` (B3) | fatura | ver `backend/invoice.kf` |
 | `PUT /api/envelopes/:id` · `DELETE /api/envelopes/:id` | 11 | `{categoryName, limitAmount, limitType?, movingAverageMonths?}` → envelope (`limitType` como texto, ex. `"FIXED"`); `DELETE` = 204 |
 
 - **Caixinhas de nome livre (CXB, 14/11/2026):** a caixinha não precisa mais ser uma das 12 categorias; o usuário digita o nome. `POST /api/envelopes {categoryName, limitAmount, bucket?}` aceita qualquer texto de 1 a 40 caracteres depois do trim, sem caracteres de controle (vazio, maior ou com controle: 400 `Dê um nome de até 40 caracteres para a caixinha.`). Nome já usado pelo mesmo usuário, sem diferenciar maiúsculas, acentos nem espaços sobrando: 409 `Você já tem uma caixinha com esse nome.` A comparação é feita em Kof (`envelopeNameKey`), sem depender do collation do banco. `PUT /api/envelopes/:id` segue a mesma validação; renomear só vale para caixinha livre (nome que não é o de uma `Category`), e a automática responde 400 `Esta caixinha é automática e não pode ser renomeada.`; mudar só o limite vale para as duas. O formato das respostas não mudou: `categoryName` pode ser texto livre e o `bucket` da livre é o gravado (ou `null`). Nenhum caminho lança exceção por nome desconhecido (conversão `categoryOrNull`: overview, notificações, e-mail diário, dashboard, from-chips e fatura). Chat: a tool `persistTransaction` ganhou o argumento opcional `caixinha` (o nome); o prompt lista as caixinhas do usuário, a busca é pelo nome normalizado, e sem achar a tool devolve `Não achei a caixinha X. Suas caixinhas: A, B, C.` sem gravar nada. Sem o argumento, o vínculo continua por categoria. `POST /api/transactions` continua aceitando `envelopeId`. Evidência: E2E 120/127 em H2 (`-WebOut`) e em MySQL 8.4 com `ANSI_QUOTES`; os 7 que falham não vêm desta mudança (5 de senha com nome/e-mail, removidos do backend, mais 2 em cascata; e o `index.html` servido no `-WebOut`), ver relatório; os 6 casos novos de caixinha passam. Mock da OpenAI: caixinha achada grava no envelope e o overview sobe; não achada não grava.

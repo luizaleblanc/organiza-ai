@@ -20,9 +20,11 @@ $pidFile = Join-Path $logDir "pid.txt"
 $jwtFile = Join-Path $dirFull "jwt-secret.txt"
 $jar = Join-Path $appDir "kof-app.jar"
 $workRoot = Split-Path -Parent $repo
-$kof = Join-Path $workRoot "_kof\0.6.6\kof-0.6.6-windows-x86_64\bin\kof.bat"
+$kofTag = [IO.File]::ReadAllText((Join-Path $repo "KOF_VERSION")).Trim()
+$kofRel = "$($kofTag -replace '^kof-','')\$kofTag-windows-x86_64\bin\kof.bat"
+$kof = Join-Path $workRoot "_kof\$kofRel"
 if (-not (Test-Path -LiteralPath $kof)) {
-    $kof = Join-Path $workRoot "work\_kof\0.6.6\kof-0.6.6-windows-x86_64\bin\kof.bat"
+    $kof = Join-Path $workRoot "work\_kof\$kofRel"
 }
 $java = Join-Path (Split-Path -Parent (Split-Path -Parent $kof)) "jdk\bin\java.exe"
 
@@ -47,7 +49,7 @@ if ($Stop) { Stop-QaProcess; exit 0 }
 if (Test-Path -LiteralPath $pidFile) { Stop-QaProcess }
 
 if ($Rebuild -or -not (Test-Path -LiteralPath $jar) -or -not (Test-Path -LiteralPath (Join-Path $webDir "Default.mjs"))) {
-    if (-not (Test-Path -LiteralPath $kof)) { throw "Kof 0.6.6 não encontrado em $kof" }
+    if (-not (Test-Path -LiteralPath $kof)) { throw "$kofTag não encontrado em $kof" }
     if (Test-Path -LiteralPath $buildDir) { Remove-Item -LiteralPath $buildDir -Recurse -Force }
     New-Item -ItemType Directory -Path $appDir,$webDir -Force | Out-Null
     Push-Location $repo

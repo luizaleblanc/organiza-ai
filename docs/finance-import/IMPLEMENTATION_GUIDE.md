@@ -4,7 +4,7 @@
 >
 > **Regra do projeto:** todo agente (Claude Code, Antigravity, subagentes) trabalha na importação de faturas e no coach **somente** por este guia. Ver `CLAUDE.md`, seção "Regras de Sessao", item 14.
 >
-> **Estado do GATE 0 no Organiza AI:** feito em [`architecture-inventory.md`](architecture-inventory.md). Nele, KOF está confirmado como KofLang (`KOF_VERSION`, `backend/*.kf`, `kof build`), então a premissa da seção 0 ("não presumir KofLang") já foi verificada no repositório. O pipeline real fica em `backend/invoice.kf` (100% KOF); `scripts/parse_pdf.py` não faz parte do fluxo (o gate5 confere isso).
+> **Estado do GATE 0 no Organiza AI:** feito em [`architecture-inventory.md`](architecture-inventory.md). Nele, KOF está confirmado como KofLang (`KOF_VERSION`, `backend/*.kf`, `kof build`), então a premissa da seção 0 ("não presumir KofLang") já foi verificada no repositório. O pipeline real fica em `backend/invoice.kf` (100% KOF); o antigo helper `scripts/parse_pdf.py` foi removido (o gate5 confere que `invoice.kf` não o chama).
 
 Objetivo: integrar extração e interpretação auditável de faturas a uma plataforma financeira com arquitetura denominada KOF, sem presumir que KOF seja uma linguagem ou framework específico.
 

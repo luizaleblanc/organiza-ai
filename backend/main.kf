@@ -1169,9 +1169,17 @@ main() {
         // O serveDir do runtime grava "Cache-Control: public, max-age=86400" fixo: o navegador ficava
         // um dia com o app antigo depois de cada deploy. O index.html sai por esta rota, sem cache, e
         // aponta para Default.mjs?v=<inicio do servidor>, entao cada novo boot invalida o bundle.
+        // /organizaai e um atalho de QA (404 sem QA): so com o QA ligado a raiz vai para ele.
         app.get("/") {
-            setHeader("Location", "/organizaai")
-            return status(302, "")
+            if (qaEnabled()) {
+                setHeader("Location", "/organizaai")
+                return status(302, "")
+            }
+            setKofUiDocumentHeaders()
+            setHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+            setHeader("Content-Type", "text/html; charset=utf-8")
+            setHeader("Vary", "User-Agent")
+            return indexHtmlForClient(webOut, buildTag, isMobileUserAgent(header("User-Agent")))
         }
         // Unico caminho que expoe o controle manual Desktop/Mobile.
         app.get("/dev") {
@@ -1225,6 +1233,10 @@ String indexHtmlWithBundle(String webOut, String tag, String bundle) {
         html = html.substring(0, titleStart) + "<title>Organiza AI</title><link rel=\"icon\" type=\"image/svg+xml\" href=\"assets/brand/organiza-simbolo.svg\">" + html.substring(titleEnd + 8)
     }
     html = html.replace("<body>", "<body bgcolor=\"#0A0D18\">")
+    // Camada responsiva e estilos do chat (mesma origem, liberada pela CSP).
+    if (html.indexOf("assets/chat_interactions.css") < 0) {
+        html = html.replace("</head>", "<link rel=\"stylesheet\" href=\"/assets/chat_interactions.css?v=" + tag + "\"></head>")
+    }
     // Ponte do anexo (+) e da voz: sem ela os dois botoes do chat ficam mortos. Garante a tag
     // mesmo quando o build local nao passou por scripts/prepare_qa_routes.ps1.
     if (html.indexOf("assets/voice_bridge.js") < 0) {
@@ -1286,12 +1298,18 @@ String qaScreenModule(String webOut, String screen, Bool mobile) {
     return module
 }
 
+// O app nasce Mobile (AppState.isDesktop = false): o bundle ja serve como esta (issue #48).
+// Se o padrao voltar a ser Desktop, a troca abaixo continua valendo.
 String mobileViewportModule(String module) {
+    var mobile = "static isDesktop = 0;"
+    if (module.contains(mobile)) {
+        return module
+    }
     var desktop = "static isDesktop = 1;"
     if (!module.contains(desktop)) {
         throw "bundle do frontend sem o estado inicial de viewport"
     }
-    return module.replace(desktop, "static isDesktop = 0;")
+    return module.replace(desktop, mobile)
 }
 
 String viewportModule(String webOut, Bool mobile, Bool dev) {
@@ -1300,11 +1318,13 @@ String viewportModule(String webOut, Bool mobile, Bool dev) {
         module = mobileViewportModule(module)
     }
     if (dev) {
-        var flag = "class components_ViewportDev {\n    static enabled = 0;"
-        if (!module.contains(flag)) {
+        var off = "class components_ViewportDev {\n    static enabled = 0;"
+        var on = "class components_ViewportDev {\n    static enabled = 1;"
+        if (module.contains(off)) {
+            module = module.replace(off, on)
+        } else if (!module.contains(on)) {
             throw "bundle do frontend sem a flag do controle de viewport"
         }
-        module = module.replace(flag, "class components_ViewportDev {\n    static enabled = 1;")
     }
     return module
 }

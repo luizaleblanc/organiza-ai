@@ -491,16 +491,8 @@ Button("+1", () -> {
 # 2. Testar UI:
 kof run --target=js frontend/main.kf
 
-# 3. Testar BFF:
-kof serve bff/main.kf --port 3000
-
-# 4. Testar backend:
-./gradlew bootRun
-
-# 5. Stack completa rodando:
-#    - kof.ui no webview (porta nenhuma, abre direto)
-#    - kof.web BFF em localhost:3000
-#    - Spring Boot em localhost:8080
+# 3. Subir o backend, que também serve a interface:
+kof serve backend/main.kf --port 3000
 ```
 
 ---

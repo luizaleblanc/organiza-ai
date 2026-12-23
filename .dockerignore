@@ -19,12 +19,6 @@ bin
 build
 out
 
-# Codigo que nao faz parte do backend Kof
-archive
-frontend-voice
-bff
-
 # Documentacao e infraestrutura local
 docs
 *.md
-compose.yml
