@@ -276,6 +276,66 @@ Assert-Check "Nubank PDF: only real transactions, reconciled total, due-date mon
     return ($refund.direction -eq "CREDIT") -and $names.Contains("05/12/2025 Supermercado Exemplo=21040") -and $names.Contains("02/01/2026 Restaurante Exemplo=7215") -and $names.Contains("Pessoa Ficticia - Parcela 1/3=3650") -and (-not $names.Contains("imite"))
 }
 
+# 6c. Estorno: conta nova para nao misturar com os outros documentos
+$regC = Invoke-Http "POST" "/api/auth/register" "" (@{ firstName = "Caio"; lastName = "GateC"; age = 30; email = "gate5c-$suffix@test.local"; password = "Str0ng#Password" } | ConvertTo-Json)
+$tokenC = $regC.Body.Trim()
+Invoke-Http "POST" "/api/users/onboarding" $tokenC (@{ salary = 3000.0; incomeType = "FIXED"; hasDebt = $false } | ConvertTo-Json) | Out-Null
+
+# Confirma uma fatura pelos dois formatos aceitos: "parse" (lista ja liquida) e "full" (valor cheio de cada compra, como a tela).
+function Get-RefundConfirmTotal([string[]]$Lines, [string]$Mode) {
+    $marked = @("Fatura do Cartao Teste $Mode") + $Lines
+    $p = Invoke-Http "POST" "/api/invoices/parse" $tokenC (@{ fileBase64 = (New-SyntheticPdfBase64 $marked); filename = "estorno-$Mode.pdf" } | ConvertTo-Json)
+    if ($p.Status -ne 200) { return "parse=$($p.Status)" }
+    $j = $p.Body | ConvertFrom-Json
+    if ($Mode -eq "parse") {
+        $items = @($j.transactions | ForEach-Object { @{ description = $_.description; amount = $_.amount; category = $_.category } })
+    } else {
+        $items = @($j.canonicalTransactions | Where-Object { $_.direction -eq "DEBIT" } | ForEach-Object { @{ description = $_.descriptionNormalized; amount = $_.amountMinor / 100; category = $_.category } })
+    }
+    $c = Invoke-Http "POST" "/api/invoices/confirm" $tokenC (@{ items = $items; documentId = $j.documentId } | ConvertTo-Json -Depth 5)
+    if ($c.Status -ne 201) { return "confirm=$($c.Status)" }
+    $sum = 0.0
+    foreach ($t in ($c.Body | ConvertFrom-Json).transactions) { $sum += $t.value }
+    return $sum.ToString("0.00", [Globalization.CultureInfo]::InvariantCulture)
+}
+
+$refundCases = @(
+    @{ name = "2 Uber 23,90 + 1 estorno"; expected = "23.90"; lines = @("05/11 Uber *Trip 23,90", "06/11 Uber *Trip 23,90", "07/11 Estorno Uber *Trip -23,90", "Total da fatura 23,90") },
+    @{ name = "3 Uber 23,90 + 1 estorno"; expected = "47.80"; lines = @("05/11 Uber *Trip 23,90", "06/11 Uber *Trip 23,90", "07/11 Uber *Trip 23,90", "08/11 Estorno Uber *Trip -23,90", "Total da fatura 47,80") },
+    @{ name = "2 Renner 100,00 + estorno 40,00"; expected = "160.00"; lines = @("05/11 Loja Renner 100,00", "06/11 Loja Renner 100,00", "07/11 Estorno Loja Renner -40,00", "Total da fatura 160,00") }
+)
+foreach ($rc in $refundCases) {
+    Assert-Check "Refund discounted exactly once on confirm: $($rc.name)" {
+        $viaParse = Get-RefundConfirmTotal $rc.lines "parse"
+        $viaFull = Get-RefundConfirmTotal $rc.lines "full"
+        if ($viaParse -ne $rc.expected -or $viaFull -ne $rc.expected) { return "expected=$($rc.expected) parse=$viaParse full=$viaFull" }
+        return $true
+    }
+}
+
+# 6d. Fatura de exemplo: pagamento anterior e compra estornada fora dos cartoes e do que e gravado (R$ 644,91)
+Assert-Check "Previous bill payment and refunded purchase stay out of cards and saved expenses" {
+    $regD = Invoke-Http "POST" "/api/auth/register" "" (@{ firstName = "Dora"; lastName = "GateD"; age = 30; email = "gate5d-$suffix@test.local"; password = "Str0ng#Password" } | ConvertTo-Json)
+    $tokenD = $regD.Body.Trim()
+    Invoke-Http "POST" "/api/users/onboarding" $tokenD (@{ salary = 3000.0; incomeType = "FIXED"; hasDebt = $false } | ConvertTo-Json) | Out-Null
+    $exB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot "../tests/fixtures/fatura-exemplo/fatura-exemplo-nov2026.pdf")))
+    $up = Invoke-Http "POST" "/api/documents/upload" $tokenD (@{ fileBase64 = $exB64; filename = "fatura-exemplo-nov2026.pdf" } | ConvertTo-Json)
+    $rev = ($up.Body | ConvertFrom-Json).review
+    if ($rev.reconciled -ne $true -or -not ($rev.warnings -join "|").Contains("BILL_PAYMENT_OUTSIDE_TOTAL")) { return "warnings=$($rev.warnings -join '|')" }
+    $card = Invoke-Http "POST" "/api/chat/message" $tokenD (@{ message = "Organizar meus gastos nas caixinhas"; documentId = $rev.documentId } | ConvertTo-Json)
+    $cardItems = @((($card.Body | ConvertFrom-Json).interaction).items)
+    $cardSum = ($cardItems | Measure-Object -Property amountCents -Sum).Sum
+    $list = Invoke-Http "POST" "/api/chat/message" $tokenD (@{ message = "ver gastos da fatura"; documentId = $rev.documentId } | ConvertTo-Json)
+    $listSum = ((($list.Body | ConvertFrom-Json).interaction).items | Measure-Object -Property amountCents -Sum).Sum
+    $conf = Invoke-Http "POST" "/api/intents/dispatch" $tokenD (@{ intent = "CONFIRMAR_IMPORTACAO"; parameters = @{ documentId = $rev.documentId; period = "2026-11" } } | ConvertTo-Json)
+    $all = Invoke-Http "POST" "/api/chat/message" $tokenD (@{ message = "ver meus gastos" } | ConvertTo-Json)
+    $allItems = @((($all.Body | ConvertFrom-Json).interaction).items)
+    $allSum = ($allItems | Measure-Object -Property amountCents -Sum).Sum
+    $stuck = @($allItems | Where-Object { $_.id -notlike "saved-*" }).Count
+    if ($cardItems.Count -ne 6 -or $cardSum -ne 64491 -or $listSum -ne 64491 -or $allSum -ne 64491 -or $stuck -ne 0) { return "card=$($cardItems.Count)/$cardSum list=$listSum all=$allSum stuck=$stuck confirm=$($conf.Status)" }
+    return $true
+}
+
 # 7. DOCX real com tabela e paragrafos (ZipInputStream 100% KOF)
 Assert-Check "DOCX with XML tables and paragraphs extracted 100% in KOF" {
     $docxB64 = New-SyntheticDocxBase64 @(

@@ -4444,12 +4444,13 @@ List<TransactionOutput> confirmInvoiceItemsWithIdempotency(String userId, List<I
     if (docPeriod != "") {
         defaultIso = resolveTxIsoDate(null, docPeriod)
     }
-    // A tela manda o valor cheio de cada compra. Se esta fatura tem estorno de uma compra,
-    // aplica aqui o mesmo desconto do caminho pelo review (compra + descricao + valor cheio).
+    // Quem confirma pode mandar o valor cheio de cada compra ou a lista ja liquida do /parse. Compras iguais
+    // sem estorno explicam os primeiros itens de valor cheio; so o que passar dessa conta recebe o desconto.
     var offDescs: List<String> = listOf()
     var offFull: List<Long> = listOf()
     var offMinor: List<Long> = listOf()
     var offUsed: List<Int> = listOf()
+    var fullKeep: Map<String, Int> = mapOf()
     if (docIdVal != "") {
         var offRev = lookupDocumentReview(docIdVal, userId).review()
         if (offRev != null) {
@@ -4457,15 +4458,21 @@ List<TransactionOutput> confirmInvoiceItemsWithIdempotency(String userId, List<I
             for (var ctx in offRev.transactions()) {
                 var off = refundOffsetOf(net, ctx.id())
                 var cm = ctx.amountMinor()
-                if (off > 0 && cm != null) {
+                if (cm != null && ctx.direction() != "CREDIT") {
                     var d = ctx.descriptionRaw()
                     var nd = ctx.descriptionNormalized()
                     if (nd != null && nd != "") {
                         d = nd
                     }
-                    offDescs.add(d.trim().toLowerCase())
-                    offFull.add(cm)
-                    offMinor.add(off)
+                    var purchaseKey = d.trim().toLowerCase()
+                    if (off > 0) {
+                        offDescs.add(purchaseKey)
+                        offFull.add(cm)
+                        offMinor.add(off)
+                    } else {
+                        purchaseKey = purchaseKey + "|" + cm
+                        fullKeep.put(purchaseKey, fullKeep.getOrDefault(purchaseKey, 0) + 1)
+                    }
                 }
             }
         }
@@ -4479,8 +4486,13 @@ List<TransactionOutput> confirmInvoiceItemsWithIdempotency(String userId, List<I
         var amount = it.amount()
         var hit = -1
         var k = 0
+        var itemKey = it.description().trim().toLowerCase() + "|" + toCents(it.amount())
+        var keep = fullKeep.getOrDefault(itemKey, 0)
+        if (keep > 0) {
+            fullKeep.put(itemKey, keep - 1)
+        }
         while (k < offDescs.size) {
-            if (hit < 0 && !offUsed.contains(k) && offDescs.get(k) == it.description().trim().toLowerCase() && offFull.get(k) == toCents(it.amount())) {
+            if (keep == 0 && hit < 0 && !offUsed.contains(k) && offDescs.get(k) == it.description().trim().toLowerCase() && offFull.get(k) == toCents(it.amount())) {
                 hit = k
             }
             k = k + 1
@@ -5632,9 +5644,14 @@ ChatInteractionPayload buildInvoiceRegisterPayload(ImportReview rev, ImportFlowS
     var details = buildInvoiceInteractionDetails(rev, s, cleanName)
 
     var selectable: List<ChatSelectableItem> = listOf()
+    // Mostra o que sera gravado: compra estornada nesta fatura aparece liquida; estorno total some.
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
+        if (m != null) {
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
         if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0) {
             var catCode = sanitizeCategoryForConfirm(ctx.category())
             var ptLabel = categoryLabel(categoryOrNull(catCode))
@@ -5736,9 +5753,14 @@ ChatInteractionPayload buildExpenseListPayload(ImportReview rev, ImportFlowSumma
     var statementPeriod = lookupStatementPeriod(rev.documentId())
     var periodPt = formatPeriodPt(statementPeriod)
     var items: List<ChatSelectableItem> = listOf()
+    // Mostra o que sera gravado: compra estornada nesta fatura aparece liquida; estorno total some.
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
+        if (m != null) {
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
         if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0) {
             var code = sanitizeCategoryForConfirm(ctx.category())
             var ptName = categoryLabel(categoryOrNull(code))
@@ -5820,9 +5842,14 @@ InvoiceChatTurnResult buildAllExpensesTurn(String userId) {
             var rev = lookupDocumentReview(d.docKey, userId).review()
             if (rev != null) {
                 docCount = docCount + 1
+                // Compra estornada por inteiro nao e gasto: sem isto ela ficava "ainda nao registrada" para sempre.
+                var refundNet = refundNetting(rev.transactions())
                 for (var ctx in rev.transactions()) {
                     var fc = flowClassOf(ctx)
                     var m = ctx.amountMinor()
+                    if (m != null) {
+                        m = m - refundOffsetOf(refundNet, ctx.id())
+                    }
                     var ref = d.docKey + ":" + ctx.id()
                     if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0 && !savedRefs.contains(ref)) {
                         var code = sanitizeCategoryForConfirm(ctx.category())

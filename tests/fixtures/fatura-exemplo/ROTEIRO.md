@@ -5,35 +5,34 @@ Serve para testar a leitura de fatura (parser KOF, sem IA) e o chat com IA. Se o
 
 ## Como testar você mesmo (passo a passo)
 
+Rode os comandos na pasta raiz do repositório.
+
 1. **Subir o app local** (abre uma janela que fica aberta; leva ~3 min na primeira vez):
    ```powershell
-   powershell -NoExit -ExecutionPolicy Bypass -File C:\Users\ed\organiza-ai\scripts\qa.ps1 -Rebuild -Reset
+   powershell -NoExit -ExecutionPolicy Bypass -File scripts\qa.ps1 -Rebuild -Reset
    ```
    Espere aparecer `QA local: http://localhost:8000/qa`. Sem `-Rebuild` ele só sobe o que já está compilado; `-Reset` recria os dados de demonstração.
-   Se o `scripts\qa.ps1` tiver sumido (o antivírus apaga scripts `.ps1` depois que rodam), traga de volta com
-   `git -C C:\Users\ed\organiza-ai checkout -- scripts/qa.ps1` (a versão do git ainda não tem `-ComIA` até o commit desta branch).
-   A solução definitiva é pôr `C:\Users\ed\organiza-ai` nas exclusões do antivírus (Avast / 360 Total Security).
 2. **Entrar**: abra `http://localhost:8000/login` com `qa@organiza.local` / `Qa@Organiza1`.
 3. **Enviar a fatura pelo chat**: menu **Organiza AI** → botão **+** ao lado do campo → escolha
-   `C:\Users\ed\organiza-ai\tests\fixtures\fatura-exemplo\fatura-exemplo-nov2026.pdf`.
+   `tests\fixtures\fatura-exemplo\fatura-exemplo-nov2026.pdf`.
    Se aparecer que o documento já foi enviado, suba de novo com `-Reset`.
 4. **Conferir a resposta do chat** com a tabela abaixo: pagamento de R$ 1.020,00 fora dos gastos, total de R$ 644,91,
    parcela 3/5 da Renner, IOF como tarifa. Depois use os botões (Ver meus gastos, Organizar caixinhas) e veja se os
    valores batem com a tabela.
-5. **Chat com IA** (opcional, gasta crédito da OpenAI): crie o arquivo `C:\Users\ed\organiza-ai\.env` com a linha
+5. **Chat com IA** (opcional, gasta crédito da OpenAI): crie o arquivo `.env` com a linha
    `OPENAI_API_KEY=sua-chave` (o `.gitignore` já protege esse arquivo), suba com
    ```powershell
-   powershell -NoExit -ExecutionPolicy Bypass -File C:\Users\ed\organiza-ai\scripts\qa.ps1 -ComIA
+   powershell -NoExit -ExecutionPolicy Bypass -File scripts\qa.ps1 -ComIA
    ```
    e faça as perguntas da Parte 2. A janela deve mostrar `Coach com IA: ligado`.
 6. **Testes automáticos** (com o app no ar):
    ```powershell
-   powershell -ExecutionPolicy Bypass -File C:\Users\ed\organiza-ai\scripts\test_gate5_finance_import.ps1 -BaseUrl http://localhost:8000
+   powershell -ExecutionPolicy Bypass -File scripts\test_gate5_finance_import.ps1 -BaseUrl http://localhost:8000
    ```
-   Hoje dá 27 de 30: as 3 falhas (consulta por linguagem natural, ações do chat com documento, prévia das caixinhas)
-   já existiam na `main` antes desta branch.
-7. **Parar o app**: `powershell -ExecutionPolicy Bypass -File C:\Users\ed\organiza-ai\scripts\qa.ps1 -Stop`
-8. **Ver o que mudou no código**: `git -C C:\Users\ed\organiza-ai diff backend/`
+   Hoje dá 33 de 35: as 2 falhas (ações do chat com documento e prévia das caixinhas) já existiam na `main` antes desta branch.
+   Os testes de estorno e do pagamento da fatura anterior estão nesse script.
+7. **Parar o app**: `powershell -ExecutionPolicy Bypass -File scripts\qa.ps1 -Stop`
+8. **Ver o que mudou no código**: `git diff main -- backend/`
 
 ## O que está escrito na fatura
 
@@ -60,7 +59,7 @@ Conta: 312,45 + 23,90 + 58,70 + 55,90 + 129,90 + 86,00 − 23,90 + 1,96 = **644,
 Enviar o PDF em `POST /api/documents/upload` (ou pelo botão **+** do chat) e conferir:
 
 1. Ano das compras = **2026** (as linhas só têm dia/mês; o ano vem do fechamento/vencimento).
-2. Mês da fatura = **2026-11**. Vencimento **10/12/2026** e fechamento **03/12/2026** reconhecidos, e **não** viram compra.
+2. Mês da fatura = **2026-11**. As linhas de vencimento (10/12/2026) e fechamento (03/12/2026) **não** viram compra; o app ainda não guarda essas datas.
 3. Cada compra com a data da própria linha (Supermercado em 2026-11-04, Renner em 2026-11-18 etc.).
 4. "Pagamento de fatura" e "Saldo anterior" **fora** dos gastos.
 5. Estorno reconhecido como crédito, não como gasto de R$ 23,90. Ao gravar, ele anula o Uber da mesma fatura:
@@ -78,7 +77,7 @@ Depois de importar e confirmar a fatura, perguntar no chat:
 
 | Pergunta | Resposta certa |
 |---|---|
-| Quando vence essa fatura? | 10/12/2026 |
+| Quando vence essa fatura? | Diz que ainda não tem essa informação (o app não guarda o vencimento); não inventar data |
 | Qual o total da fatura? | R$ 644,91 |
 | Qual foi minha maior compra? | Supermercado Bom Preco, R$ 312,45 |
 | Quanto gastei com farmácia? | R$ 58,70 |
