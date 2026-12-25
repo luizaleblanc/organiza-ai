@@ -107,6 +107,31 @@ String monthStartIso() {
     return periodStartIso("month")
 }
 
+// Mes "AAAA-MM" vizinho: passo 1 = mes seguinte, -1 = mes anterior.
+String shiftMonthKey(String ym, Int step) {
+    var y = ym.substring(0, 4).toInt()
+    var m = ym.substring(5, 7).toInt() + step
+    if (m > 12) {
+        m = 1
+        y = y + 1
+    }
+    if (m < 1) {
+        m = 12
+        y = y - 1
+    }
+    var mm = "" + m
+    if (m < 10) {
+        mm = "0" + m
+    }
+    return "" + y + "-" + mm
+}
+
+// Meia-noite local do dia 1 do mes "AAAA-MM", como instante UTC.
+String monthKeyStartIso(String ym) {
+    var firstDay: Long = time.parseDateIso(ym + "-01")
+    return time.formatInstantIso(firstDay * 86400000 - tzOffsetMillis())
+}
+
 // Dias que faltam no mes contando hoje (legado: lengthOfMonth - dayOfMonth + 1).
 Int daysRemainingInMonth() {
     var today = localTodayIso()
