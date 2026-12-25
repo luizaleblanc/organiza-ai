@@ -133,6 +133,7 @@ record SimulationResult(
 )
 
 record IndexedLine(Int page, Int row, String text)
+record NubankStatement(String period, List<IndexedLine> lines)
 record ByteSpan(Int offset, Int len)
 record ParsedLineOutcome(CanonicalTransaction? tx, CanonicalTotal? total, String? warning, Bool ignoredInternal)
 record ClassificationMatch(String category, String rule, Double confidence, String reviewStatus)
@@ -3396,6 +3397,11 @@ List<TransactionOutput>? loadConfirmedOutputsFromReceipt(String userId, String r
                     out.add(transactionWithProvenanceToOutput(p))
                 }
             }
+            // Recibo cujos gastos nao existem mais nao vale como "ja confirmado":
+            // senao a fatura nunca mais seria gravada ("Guardei 0 lancamentos").
+            if (out.isEmpty()) {
+                return null
+            }
             return out
         }
     }
@@ -3720,6 +3726,108 @@ String detectStatementPeriod(List<CanonicalTransaction> txs) {
     return detectStatementPeriod(txs, listOf())
 }
 
+// ---------------------------------------------------------
+// Fatura do Nubank (PDF)
+// O texto sai em celulas soltas: "08 OUT", "•••• 1234", "Loja X", "R$ 49,90". O leitor generico cola qualquer
+// texto no valor seguinte e contava limite, pagamento minimo e simulacoes como gasto. Aqui so a secao
+// "TRANSACOES" vira lancamento, uma linha "dd/mm/aaaa descricao valor" por bloco de data.
+// null = nao e fatura do Nubank (ou formato desconhecido): segue o leitor generico.
+// ---------------------------------------------------------
+NubankStatement? readNubankStatement(List<IndexedLine> rawLines) {
+    var isNubank = false
+    var due = ""
+    for (var l in rawLines) {
+        var low = normalizeOcrText(l.text()).toLowerCase()
+        if (low.contains("nubank") || low.contains("nu pagamentos")) {
+            isNubank = true
+        }
+        if (due == "" && (low.startsWith("fatura ") || low.startsWith("data de vencimento: "))) {
+            var dueDate = normalizeStandaloneDateLine(low.replace("data de vencimento: ", "").replace("fatura ", ""))
+            if (dueDate != null && dueDate.length() == 10) {
+                due = dueDate
+            }
+        }
+    }
+    if (!isNubank || due == "") {
+        return null
+    }
+
+    var out: List<IndexedLine> = listOf()
+    var zero: Long = 0
+    var declared: Long = 0
+    var declaredSeen = false
+    var inTransactions = false
+    var found = 0
+    var date = ""
+    var desc = ""
+    var prev = ""
+    for (var l in rawLines) {
+        var text = normalizeOcrText(l.text()).replace("−", "-")
+        var low = text.toLowerCase()
+        var isAmount = text.contains("R$") && isStandaloneAmountCell(text)
+        if (low.startsWith("transações") || low.startsWith("transacoes")) {
+            inTransactions = true
+            date = ""
+        } else if (!inTransactions) {
+            // Resumo: so interessa o total das compras, para conferir a soma no fim.
+            if (isAmount && (prev.startsWith("total de compras") || prev.startsWith("outros lançamentos"))) {
+                var part = parseBrlMinor(normalizeAmountTokenForLine(text))
+                if (part != null) {
+                    declared = declared + part
+                    declaredSeen = true
+                }
+            }
+        } else {
+            var day = normalizeStandaloneDateLine(text)
+            var range = low.split(" ")
+            if (range.size == 6 && range[0] == "de" && range[3] == "a") {
+                var from = normalizeStandaloneDateLine(range[1] + " " + range[2])
+                var to = normalizeStandaloneDateLine(range[4] + " " + range[5])
+                if (from != null && to != null && found == 0) {
+                    out.add(IndexedLine(l.page(), l.row(), "Período " + nubankFullDate(from, due) + " a " + nubankFullDate(to, due)))
+                }
+            } else if (day != null && day.length() == 5) {
+                date = nubankFullDate(day, due)
+                desc = ""
+            } else if (date != "" && desc == "") {
+                // Tira o final do cartao ("•••• 1234"); sozinho na linha, o nome vem na proxima.
+                desc = text.replaceAll("^[^\\p{L}0-9]{2,}\\s*[0-9]{4}\\s*", "").trim()
+            } else if (date != "" && isAmount) {
+                var amount = normalizeAmountTokenForLine(text)
+                var descLow = desc.toLowerCase()
+                // Pagamento da fatura passada: nome que o resto do app ja reconhece e deixa fora do total.
+                if (descLow.startsWith("pagamento em ") && amount.startsWith("-")) {
+                    desc = "Pagamento recebido"
+                }
+                // "Saldo restante da fatura anterior" entra e sai com o mesmo valor: nao e compra.
+                if (!descLow.startsWith("saldo restante")) {
+                    out.add(IndexedLine(l.page(), l.row(), date + " " + desc + " " + amount))
+                    found = found + 1
+                }
+                date = ""
+                desc = ""
+            }
+        }
+        prev = low
+    }
+    if (found == 0) {
+        return null
+    }
+    if (declaredSeen && declared > zero) {
+        out.add(IndexedLine(1, 1, "Total da fatura " + formatBrl(declared)))
+    }
+    return NubankStatement(due.substring(6) + "-" + due.substring(3, 5), out)
+}
+
+// A fatura imprime so "28 DEZ". O ano vem do vencimento: mes maior que o do vencimento e do ano anterior.
+String nubankFullDate(String dayMonth, String due) {
+    var year = due.substring(6).toInt()
+    if (dayMonth.substring(3).compareTo(due.substring(3, 5)) > 0) {
+        year = year - 1
+    }
+    return dayMonth + "/" + year
+}
+
 DocumentUploadResponse ingestFinancialDocument(String userId, String fileBase64, String? rawFilename, Bool strictBinaryOnly, Bool rejectDuplicate) {
     var filename = sanitizeAndValidateFilename(rawFilename)
     var ext = declaredExtension(filename)
@@ -3794,12 +3902,20 @@ DocumentUploadResponse ingestFinancialDocument(String userId, String fileBase64,
         throw se
     }
 
+    var nubank = readNubankStatement(indexedLines)
+    if (nubank != null) {
+        indexedLines = nubank.lines()
+    }
     var declaredRange = auditorFaturasDeclaredPeriod(indexedLines)
     if (declaredRange != "") {
         warnings.add(DECLARED_PERIOD_PREFIX() + declaredRange)
     }
     var review = buildImportReview(documentId, sha256, detected, indexedLines, warnings)
     var period = detectStatementPeriod(review.transactions(), indexedLines)
+    if (nubank != null) {
+        // "Fatura de novembro" e a que vence em novembro, mesmo com a maioria das compras em outubro.
+        period = nubank.period()
+    }
     persistDocumentAndReview(documentId, userId, sha256, filename, period, review)
 
     return DocumentUploadResponse(documentId, sha256, review.sourceType(), review.status(), existingDoc != null, review)
@@ -4422,9 +4538,41 @@ String resolvePeriodFromIso(String period) {
         return "2000-01-01"
     }
     if (p.matches("[0-9]{4}-[0-9]{2}")) {
-        return p + "-01T00:00:00Z"
+        return monthKeyStartIso(p)
     }
     return monthStartIso()
+}
+
+// Mes citado na pergunta ("em outubro", "novembro de 2026", "mes passado") como "AAAA-MM"; "" se nenhum.
+// Sem o ano, vale o mais recente que ja comecou: em dezembro/2026, "janeiro" e janeiro de 2026.
+String monthKeyFromQuestion(String text) {
+    var current = localTodayIso().substring(0, 7)
+    var clean = text.toLowerCase().replaceAll("[^a-z0-9çãõáéíóúâêô]+", " ").trim()
+    if (clean.contains("mês passado") || clean.contains("mes passado") || clean.contains("último mês") || clean.contains("ultimo mes")) {
+        return shiftMonthKey(current, -1)
+    }
+    var month = 0
+    var year = ""
+    for (var tok in clean.split(" ")) {
+        // So nome completo: "mar", "set" e "dez" tambem sao palavras comuns.
+        if (month == 0 && tok.length() >= 4) {
+            month = parsePtMonthName(tok)
+        }
+        if (tok.matches("20[2-3][0-9]")) {
+            year = tok
+        }
+    }
+    if (month == 0) {
+        return ""
+    }
+    if (year != "") {
+        return year + "-" + twoDigit(month)
+    }
+    var y = current.substring(0, 4).toInt()
+    if (month > current.substring(5, 7).toInt()) {
+        y = y - 1
+    }
+    return "" + y + "-" + twoDigit(month)
 }
 
 String friendlyPeriodDe(String period) {
@@ -4454,17 +4602,17 @@ ExpenseQueryResult queryConfirmedExpensesByCategoryList(String userId, String pe
     var fromIso = resolvePeriodFromIso(period)
     var allTxs = findTransactionsByUserIdAndCreatedAtAfter(userId, fromIso)
     var filtered: List<TransactionEntity> = listOf()
-    var filterMonthPrefix = ""
+    var untilIso = ""
     if (period.matches("[0-9]{4}-[0-9]{2}")) {
-        filterMonthPrefix = period
+        untilIso = monthKeyStartIso(shiftMonthKey(period, 1))
     }
     var filterByCats = !categoryCodes.isEmpty()
 
     for (var tx in allTxs) {
         var dateMatches = true
-        if (filterMonthPrefix != "") {
+        if (untilIso != "") {
             var ca = tx.createdAt
-            if (ca != null && !ca.startsWith(filterMonthPrefix)) {
+            if (ca != null && ca.compareTo(untilIso) >= 0) {
                 dateMatches = false
             }
         }
@@ -6002,6 +6150,61 @@ InvoiceChatTurnResult? reserveContributionChatTurn(String userId, String rawMsg)
     return InvoiceChatTurnResult("Você mencionou " + formatBrl(amountCents) + " como o saldo total atual da sua reserva." + note + " Quer que eu registre esse valor para aparecer no Dashboard? Não vou criar uma caixinha nova.", null)
 }
 
+// "Quanto foi de farmacia em novembro?", "quais compras de mercado em outubro?": total e itens salvos
+// da categoria no periodo pedido, direto do banco (sem IA). "" = nao e essa pergunta, segue o fluxo normal.
+String savedCategorySpendingReply(String userId, String lower) {
+    var category = classifyChatExpenseCategory(lower)
+    // Academia nao tem categoria propria: responder com o total de Saude trocaria o assunto.
+    if (category == Category.OTHER || lower.contains("academia")) {
+        return ""
+    }
+    var month = monthKeyFromQuestion(lower)
+    var asksTotal = lower.contains("quanto") && (lower.contains("foi") || lower.contains("gastei") || lower.contains("gasto") || lower.contains("deu") || lower.contains("saiu"))
+    if (month == "" && !asksTotal) {
+        return ""
+    }
+    if (lower.contains("hoje") || lower.contains("ontem")) {
+        return ""
+    }
+    var period = "month"
+    var when = "neste mês"
+    if (month != "") {
+        period = month
+        when = "em " + formatPeriodPt(month).toLowerCase()
+    } else if (lower.contains("semana")) {
+        period = "week"
+        when = "nesta semana"
+    } else if (lower.contains("histórico") || lower.contains("historico") || lower.contains("desde sempre")) {
+        period = "all"
+        when = "em todo o histórico"
+    } else if (lower.contains("este ano") || lower.contains("esse ano") || lower.contains("neste ano") || lower.contains("nesse ano")) {
+        period = "year"
+        when = "neste ano"
+    }
+    var label = categoryLabel(category).toLowerCase()
+    var found = queryConfirmedExpenses(userId, period, category.name())
+    if (found.count() == 0) {
+        // Fatura desse periodo lida e ainda nao confirmada: mostra a lista dela em vez de dizer que nao ha gasto.
+        var latest = findLatestFinancialDocumentRowByUser(userId)
+        if (latest != null && latest.status == "EM_REVISAO" && (month == "" || latest.statementPeriod.trim() == "" || latest.statementPeriod.trim() == month)) {
+            return ""
+        }
+        return "Não há gastos salvos em " + label + " " + when + "."
+    }
+    var reply = "Seus gastos salvos em " + label + " " + when + " somam " + formatBrl(found.totalMinor()) + ":\n"
+    var shown = 0
+    for (var t in found.transactions()) {
+        if (shown < 10) {
+            reply = reply + "\n- " + t.description() + ": " + formatBrl(toCents(t.value()))
+        }
+        shown = shown + 1
+    }
+    if (shown > 10) {
+        reply = reply + "\n- e mais " + (shown - 10) + " registro(s)"
+    }
+    return reply
+}
+
 InvoiceChatTurnResult? answerEducationalFinanceTurn(String userId, String rawMsg) {
     var lower = rawMsg.trim().toLowerCase()
     var topic = detectEducationalFinanceTopic(lower)
@@ -6035,6 +6238,10 @@ InvoiceChatTurnResult? answerEducationalFinanceTurn(String userId, String rawMsg
         return InvoiceChatTurnResult("Planejar os gastos significa dividir o que você ganha em três grandes partes antes de gastar: o essencial para viver (Necessidades), um espaço para aproveitar sem culpa (Folga ou Desejos) e uma parte para o seu futuro (Poupança).\n\nExemplo hipotético: com uma renda de R$ 3.000,00 na regra 70/20/10, ficam R$ 2.100,00 para necessidades, R$ 600,00 para folga e R$ 300,00 para poupança.", null)
     }
     if (topic == "ENTENDER_GASTOS") {
+        var savedReply = savedCategorySpendingReply(userId, lower)
+        if (savedReply != "") {
+            return InvoiceChatTurnResult(savedReply, null)
+        }
         var latest = findLatestFinancialDocumentRowByUser(userId)
         if (latest != null && (latest.status == "EM_REVISAO" || latest.status == "IMPORTADO")) {
             var lookup = lookupDocumentReview(latest.docKey, userId)

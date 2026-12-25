@@ -93,7 +93,8 @@ List<ToolDef> coachTools() {
     expense.put("caixinha", ToolProperty("string", "Opcional: nome da caixinha do usuario, quando ele citar uma (ex: Viagem). Passe o nome como ele disse."))
 
     var byCategory: Map<String, ToolProperty> = mapOf()
-    byCategory.put("category", ToolProperty("string", categoryHelp()))
+    byCategory.put("category", ToolProperty("string", categoryHelp() + ". Use ALL para todas as categorias juntas"))
+    byCategory.put("period", ToolProperty("string", "Mes da pergunta no formato AAAA-MM (ex: 2026-11). Use all so se o usuario pedir todo o historico. Sem mes na pergunta, nao envie: vale o mes atual"))
 
     var income: Map<String, ToolProperty> = mapOf()
     income.put("amount", ToolProperty("number", "Valor em reais, maior que zero"))
@@ -123,8 +124,8 @@ List<ToolDef> coachTools() {
 
     return listOf(
         toolDef("persistTransaction", "Cria e salva uma nova transação financeira (gasto) do usuário", expense, listOf("amount", "category", "description")),
-        toolDef("listTransactionsByCategory", "Busca e lista as transações do usuário filtradas por uma categoria", byCategory, listOf("category")),
-        toolDef("getTotalByCategory", "Calcula e retorna o valor total gasto em uma categoria", byCategory, listOf("category")),
+        toolDef("listTransactionsByCategory", "Busca e lista as transações do usuário em uma categoria e em um mês", byCategory, listOf("category")),
+        toolDef("getTotalByCategory", "Calcula e retorna o valor total gasto em uma categoria e em um mês", byCategory, listOf("category")),
         toolDef("registerIncome", "Registra uma renda do usuário, fixa ou variável, e direciona o valor para a reserva de emergência ou para o orçamento", income, listOf("amount", "source")),
         toolDef("getDailyPulse", "Calcula quanto o usuário ainda pode gastar por dia até o fim do mês", none, noRequired),
         toolDef("getBalance", "Retorna o resumo dos buckets do modelo de orçamento: planejado, gasto e restante", none, noRequired),
@@ -273,12 +274,13 @@ String coachSystemPrompt(UserEntity user, Bool kakeiboPending) {
         "Você é o coach financeiro do Organiza. Siga as regras abaixo em toda a conversa.\n\n" +
         "1. DE ONDE VÊM OS NÚMEROS\n" +
         "1.1 Todo valor, data, categoria ou caixinha que você disser tem que vir de uma tool chamada agora ou do CONTEXTO DO MÊS no fim destas regras. Nunca invente, estime, arredonde, some nem calcule valores por conta própria.\n" +
-        "1.2 Qual tool usar: quanto ainda pode gastar por dia, getDailyPulse; quanto gastou em uma categoria, getTotalByCategory; quais foram os gastos de uma categoria, listTransactionsByCategory; planejado, gasto e restante do modelo de orçamento, getBalance; situação de uma caixinha, getEnvelopeStatus.\n" +
+        "1.2 Qual tool usar: quanto ainda pode gastar por dia, getDailyPulse; quanto gastou em uma categoria, getTotalByCategory; quais foram os gastos de uma categoria, listTransactionsByCategory (nas duas, se o usuário citar um mês, passe esse mês em period; para o total de um mês inteiro, category ALL); planejado, gasto e restante do modelo de orçamento, getBalance; situação de uma caixinha, getEnvelopeStatus.\n" +
         "1.3 Valores de mensagens anteriores da conversa podem estar desatualizados. Para repetir um valor, consulte a tool de novo.\n" +
         "1.4 Se nenhuma tool nem o contexto tiver o dado pedido (por exemplo, a data de vencimento de uma fatura ou um gasto que não foi registrado), diga \"não tenho essa informação ainda\" e diga como o usuário pode registrar ou enviar esse dado. Não preencha o que falta.\n" +
         "1.5 Se o usuário citar um assunto que não é uma das categorias (por exemplo, academia) e não houver gasto registrado com esse nome, diga que não há registro. Não troque por uma categoria parecida.\n" +
         "1.6 Pulso Diário é o quanto dá para gastar por dia até o fim do mês; Pulso Econômico é a sugestão para economizar. Use os campos pulseText e economicPulseText da tool getDailyPulse exatamente como vierem.\n" +
-        "1.7 Valores sempre no formato R$ X.XXX,XX.\n\n" +
+        "1.7 Valores sempre no formato R$ X.XXX,XX.\n" +
+        "1.8 Diga o valor sempre junto com o mês que a tool devolver no campo periodo. Nunca apresente o gasto de um mês como se fosse de outro. O CONTEXTO DO MÊS vale só para o mês atual.\n\n" +
         "2. REGISTRAR GASTOS E RENDAS\n" +
         "2.1 Gasto com valor exato e assunto claro (por exemplo, \"gastei 45 no uber\"): chame persistTransaction na hora, sem pedir confirmação antes. Depois confirme com o valor e a categoria que a tool devolver; se ela devolver caixinhaCriada, diga em linguagem simples que a caixinha foi criada.\n" +
         "2.2 Gasto sem valor exato: não registre e não estime. Pergunte: \"Para eu não estimar nenhum valor: quanto você gastou exatamente?\"\n" +
@@ -349,7 +351,10 @@ String coachFinancialContext(String userId) {
 // =========================================================
 
 record ExpenseArgs(Double? amount, String? category, String? description, String? caixinha)
-record CategoryArgs(String? category)
+record CategoryArgs(String? category, String? period)
+// Resposta com o mes junto do valor, para o modelo nao atribuir o gasto ao mes errado.
+record ToolCategoryTotal(Double total, String valor, Int registros, String periodo)
+record ToolCategoryList(Int registros, String periodo, List<TransactionOutput> gastos)
 record IncomeArgs(Double? amount, String? source)
 record KakeiboArgs(String? answers)
 record EnvelopeArgs(String? name, String? newName, Double? limit, String? confirmed)
@@ -508,14 +513,36 @@ String runCoachToolWithSource(String userId, String name, String arguments, Sour
             return toolError("amount e category (" + categoryHelp() + ") sao obrigatorios")
         }
         if (name == "listTransactionsByCategory" || name == "getTotalByCategory") {
-            var c = parseCategory(json.decode<CategoryArgs>(arguments).category())
-            if (c == null) {
-                return toolError("category invalida: " + categoryHelp())
+            var ca = json.decode<CategoryArgs>(arguments)
+            var code = "ALL"
+            var rawCategory = ca.category()
+            if (rawCategory == null || rawCategory.trim().toUpperCase() != "ALL") {
+                var c = parseCategory(rawCategory)
+                if (c == null) {
+                    return toolError("category invalida: " + categoryHelp())
+                }
+                code = c.name()
             }
+            var periodKey = localTodayIso().substring(0, 7)
+            var rawPeriod = ca.period()
+            if (rawPeriod != null && rawPeriod.trim() != "") {
+                periodKey = rawPeriod.trim().toLowerCase()
+                if (periodKey != "all") {
+                    periodKey = parsePeriodParam(rawPeriod)
+                    if (periodKey == "") {
+                        return toolError("period invalido: use AAAA-MM (ex: 2026-11) ou all")
+                    }
+                }
+            }
+            var periodText = "todo o histórico"
+            if (periodKey != "all") {
+                periodText = formatPeriodPt(periodKey).toLowerCase()
+            }
+            var found = queryConfirmedExpenses(userId, periodKey, code)
             if (name == "getTotalByCategory") {
-                return json.encode(GetTotalByCategoryOutput(getTotalByCategory(c, userId)))
+                return json.encode(ToolCategoryTotal(centsToReais(found.totalMinor()), formatBrl(found.totalMinor()), found.count(), periodText))
             }
-            return json.encode(listTransactionsByCategory(c, userId).take(30))
+            return json.encode(ToolCategoryList(found.count(), periodText, found.transactions().take(30)))
         }
         if (name == "registerIncome") {
             var i = json.decode<IncomeArgs>(arguments)
@@ -678,6 +705,12 @@ String askCoachWithSource(UserEntity user, String userText, Source chatSource) {
         if (calls != null && !calls.isEmpty()) {
             messages.add(json.encode(message))
             for (var call in calls) {
+                // A IA nao salva valor que a pessoa disse sem certeza ("acho que foi uns 30"): tem que perguntar.
+                var toolName = call.function().name()
+                if ((toolName == "persistTransaction" || toolName == "registerIncome") && isUncertainAmount(userText)) {
+                    messages.add(json.encode(ChatToolResultMessage("tool", call.id(), toolError("Nada foi salvo: o usuario deu um valor aproximado. Pergunte o valor exato em reais e nao escolha um numero por ele."))))
+                    continue
+                }
                 messages.add(json.encode(ChatToolResultMessage("tool", call.id(), runCoachToolWithSource(user.id, call.function().name(), call.function().arguments(), chatSource))))
             }
         } else {
