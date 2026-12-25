@@ -264,6 +264,18 @@ Assert-Check "Reconciliation mismatch sets reconciled=false and RECONCILIATION_F
     return ($res.Status -eq 200) -and ($j.review.reconciled -eq $false) -and (($j.review.warnings -join "|").Contains("RECONCILIATION_FAILED"))
 }
 
+# 6b. Fatura no formato do Nubank (PDF sintetico em tests/fixtures/fatura-nubank): so compras viram gasto
+Assert-Check "Nubank PDF: only real transactions, reconciled total, due-date month and previous-year dates" {
+    $nuB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot "../tests/fixtures/fatura-nubank/fatura-nubank-jan2026.pdf")))
+    $res = Invoke-Http "POST" "/api/documents/upload" $tokenA (@{ fileBase64 = $nuB64; filename = "fatura-nubank-jan2026.pdf" } | ConvertTo-Json)
+    if ($res.Status -ne 200) { return "status=$($res.Status) body=$($res.Body)" }
+    $rev = ($res.Body | ConvertFrom-Json).review
+    $names = ($rev.transactions | ForEach-Object { "$($_.date) $($_.descriptionRaw)=$($_.amountMinor)" }) -join "|"
+    if ($rev.extractedCount -ne 11 -or $rev.reconciled -ne $true) { return "count=$($rev.extractedCount) reconciled=$($rev.reconciled) $names" }
+    $refund = $rev.transactions | Where-Object { $_.descriptionRaw -like "Estorno*" }
+    return ($refund.direction -eq "CREDIT") -and $names.Contains("05/12/2025 Supermercado Exemplo=21040") -and $names.Contains("02/01/2026 Restaurante Exemplo=7215") -and $names.Contains("Pessoa Ficticia - Parcela 1/3=3650") -and (-not $names.Contains("imite"))
+}
+
 # 7. DOCX real com tabela e paragrafos (ZipInputStream 100% KOF)
 Assert-Check "DOCX with XML tables and paragraphs extracted 100% in KOF" {
     $docxB64 = New-SyntheticDocxBase64 @(
