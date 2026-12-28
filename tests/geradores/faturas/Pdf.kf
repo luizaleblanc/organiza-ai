@@ -1,0 +1,94 @@
+package tests.geradores.faturas
+
+// Monta PDFs de texto simples (sem compressão) para os geradores de fixtures.
+// Cada caractere do conteúdo é um byte: o texto vai em WinAnsi (cp1252), como nas faturas de banco.
+
+// cp1252 0x80 a 0x9F: código Unicode de cada byte; 0 = byte sem caractere.
+Int unicodeDoByte(Int b) {
+    if (b < 128 || b > 159) {
+        return b
+    }
+    var tabela = listOf(8364, 0, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 0, 381, 0, 0, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 0, 382, 376)
+    return tabela.get(b - 128)
+}
+
+Int byteDoCaractere(Int codigo) {
+    if (codigo < 128 || (codigo >= 160 && codigo <= 255)) {
+        return codigo
+    }
+    for (var b = 128; b <= 159; b++) {
+        if (unicodeDoByte(b) == codigo) {
+            return b
+        }
+    }
+    throw "caractere fora do WinAnsi: " + codigo
+}
+
+String textoEmWinAnsi(String s) {
+    var saida = ""
+    for (var i = 0; i < s.length; i++) {
+        saida += String.valueOf(byteDoCaractere(s.charAt(i) as Int) as Char)
+    }
+    return saida
+}
+
+// "(texto) Tj": texto literal, com barra e parênteses escapados.
+String celulaLiteral(String s) {
+    return "(" + textoEmWinAnsi(s).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ")"
+}
+
+String conteudoDaPagina(String fonte, String entrelinha, String posicao, List<String> celulas) {
+    var corpo = "BT\n/F1 " + fonte + " Tf\n" + entrelinha + " TL\n" + posicao + " Td\n"
+    for (var c in celulas) {
+        corpo += c + " Tj T*\n"
+    }
+    return corpo + "ET"
+}
+
+String objetoComStream(String conteudo) {
+    return "<< /Length " + conteudo.length + " >>\nstream\n" + conteudo + "\nendstream"
+}
+
+// Cabeçalho, objetos numerados a partir de 1, tabela xref e trailer.
+String montarPdf(List<String> objetos) {
+    var pdf = "%PDF-1.4\n"
+    var xref = "xref\n0 " + (objetos.size + 1) + "\n0000000000 65535 f \n"
+    var n = 0
+    for (var o in objetos) {
+        n = n + 1
+        xref += strings.padLeft("" + pdf.length, 10, "0") + " 00000 n \n"
+        pdf += n + " 0 obj\n" + o + "\nendobj\n"
+    }
+    var inicio = pdf.length
+    return pdf + xref + "trailer\n<< /Size " + (objetos.size + 1) + " /Root 1 0 R >>\nstartxref\n" + inicio + "\n%%EOF\n"
+}
+
+// Documento completo: catálogo, páginas, fonte e um conteúdo por página. `extras` entram depois da fonte
+// (ex.: ToUnicode, objeto 4) e `fonteExtra` completa o dicionário da fonte.
+String pdfDePaginas(List<String> conteudos, String fonteExtra, List<String> extras) {
+    var primeira = 4 + extras.size
+    var filhos = ""
+    for (var i = 0; i < conteudos.size; i++) {
+        if (i > 0) { filhos += " " }
+        filhos += (primeira + 2 * i) + " 0 R"
+    }
+    var objetos = listOf(
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [" + filhos + "] /Count " + conteudos.size + " >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding" + fonteExtra + " >>"
+    )
+    objetos.addAll(extras)
+    for (var i = 0; i < conteudos.size; i++) {
+        objetos.add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents " + (primeira + 2 * i + 1) + " 0 R >>")
+        objetos.add(objetoComStream(conteudos.get(i)))
+    }
+    return montarPdf(objetos)
+}
+
+Int[] bytesDoPdf(String pdf) {
+    var dados = new Int[pdf.length]
+    for (var i = 0; i < pdf.length; i++) {
+        dados[i] = pdf.charAt(i) as Int
+    }
+    return dados
+}

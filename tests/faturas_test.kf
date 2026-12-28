@@ -1,0 +1,178 @@
+// Leitura de faturas de ponta a ponta: envia os PDFs sintéticos de tests/fixtures pelas rotas reais e confere
+// contagem, centavos, evidência, repetição, isolamento entre usuários e as três telas.
+// Uso, na raiz do repositório e com o servidor no ar:
+//   BASE_URL=http://localhost:8000 kof test tests/faturas_test.kf
+// Cada cenário cria a própria conta. Uma linha por caso; o cenário falha se algum caso dele falhar.
+import apoio.Cliente
+
+// Um lançamento por item: data, descrição, centavos, sentido e tipo.
+String retrato(List<Lancamento> lancamentos) {
+    var saida = ""
+    for (var l in lancamentos) {
+        saida += l.date() + " " + l.descriptionRaw() + " " + l.amountMinor() + " " + l.direction() + " " + l.kind() + "; "
+    }
+    return saida
+}
+
+Bool temEvidencia(Lancamento l) {
+    var trecho = l.evidence().snippet()
+    return l.evidence().page() != null && l.evidence().row() != null && trecho != null && trecho.contains(l.descriptionRaw())
+}
+
+String situacao(String token) {
+    var lista = transacoes(token)
+    var potes = caixinhas(token)
+    return lista.size + " transações, " + somaTransacoes(lista) + " centavos, caixinhas " + somaCaixinhas(potes)
+}
+
+String porCaixinha(List<Caixinha> potes) {
+    return potes.map((c: Caixinha) -> c.categoryName() + "=" + centavos(c.currentSpent())).sorted().join(", ")
+}
+
+String porCaixinhaDoPainel(Painel p) {
+    return p.envelopes().map((c: CaixinhaPainel) -> c.name() + "=" + c.spentMinor()).sorted().join(", ")
+}
+
+String porCategoriaDoPainel(Painel p) {
+    return p.categories().map((c: ItemPainel) -> c.label() + "=" + c.totalMinor()).sorted().join(", ")
+}
+
+Resumo resumoDoUltimo(String token) {
+    return json.decode<UltimoDocumento>(exigir(chamar("GET", "/api/documents/latest", token, ""), 200, "último documento")).summary()
+}
+
+test "fatura de exemplo: leitura" {
+    var antes = Placar.falhou
+    var token = novaConta("exemplo")
+    var rev = lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf").review()
+    conferir("EX-01 lançamentos lidos", "9", "" + rev.extractedCount())
+    conferir("EX-02 lançamentos, na ordem do arquivo",
+        "10/11 Pagamento de fatura 102000 DEBIT PAYMENT; 04/11 Supermercado Bom Preco 31245 DEBIT TRANSACTION; 07/11 Uber *Trip 2390 DEBIT TRANSACTION; 12/11 Drogaria Sao Paulo 5870 DEBIT TRANSACTION; 15/11 Netflix.com 5590 DEBIT TRANSACTION; 18/11 Loja Renner 3/5 12990 DEBIT TRANSACTION; 22/11 Restaurante Sabor Caseiro 8600 DEBIT TRANSACTION; 25/11 Estorno Uber *Trip 2390 CREDIT REFUND; 28/11 IOF compra internacional 196 DEBIT FEE; ",
+        retrato(rev.transactions()))
+    conferir("EX-03 total impresso confere", "64491 true", rev.totals().get(0).amountMinor() + " " + rev.reconciled())
+    conferir("EX-04 parcela da Renner", "3/5", rev.transactions().filter((l: Lancamento) -> l.installment() != null).map((l: Lancamento) -> "" + l.installment()).join(", "))
+    conferir("EX-05 evidência página/linha", "1/6, 1/7, 1/8, 1/9, 1/10, 1/11, 1/12, 1/13, 1/14", rev.transactions().map((l: Lancamento) -> l.evidence().page() + "/" + l.evidence().row()).join(", "))
+    conferir("EX-06 evidência traz o texto da linha", "9", "" + rev.transactions().count((l: Lancamento) -> temEvidencia(l)))
+    var s = resumoDoUltimo(token)
+    conferir("EX-07 gasto sem estorno nem pagamento anterior", "gasto 64491, pagamento anterior 102000, estorno solto 0", "gasto " + s.expenseMinor() + ", pagamento anterior " + s.billPaymentMinor() + ", estorno solto " + s.refundMinor())
+    fechar(antes)
+}
+
+test "fatura de exemplo: só grava depois de confirmar" {
+    var antes = Placar.falhou
+    var token = novaConta("gravar")
+    var doc = lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf").documentId()
+    conferir("GR-01 antes de confirmar", "0 transações, 0 centavos, caixinhas 0", situacao(token))
+    conferir("GR-02 dashboard antes de confirmar", "0", "" + painel(token, "2026-11").confirmedTotalMinor())
+    conferir("GR-03 confirmação", "200", "" + confirmar(token, doc, "2026-11").status())
+    conferir("GR-04 depois de confirmar", "6 transações, 64491 centavos, caixinhas 64491", situacao(token))
+    var gravadas = transacoes(token)
+    conferir("GR-05 Uber estornado e pagamento anterior não gravados", "0", "" + gravadas.count((t: Transacao) -> t.description().contains("Uber") || t.description().contains("Pagamento")))
+    conferir("GR-06 toda transação tem caixinha", "6", "" + gravadas.count((t: Transacao) -> t.envelopeId() != null))
+    var esperado = "Alimentação=8600, Assinaturas=5590, Compras=12990, Farmácia=5870, Mercado=31245, Outros=196"
+    var p = painel(token, "2026-11")
+    conferir("GR-07 aba Caixinhas", esperado, porCaixinha(caixinhas(token)))
+    conferir("GR-08 caixinhas no Dashboard", esperado, porCaixinhaDoPainel(p))
+    conferir("GR-09 categorias no Dashboard", esperado, porCategoriaDoPainel(p))
+    conferir("GR-10 total do Dashboard", "64491 em 6", p.confirmedTotalMinor() + " em " + p.confirmedCount())
+    var resumo = json.decode<Map<String, Double>>(exigir(chamar("GET", "/api/transactions/summary", token, ""), 200, "resumo"))
+    var soma: Long = 0
+    for (var k in resumo.keys()) { soma = soma + centavos(resumo.getOrDefault(k, 0.0)) }
+    conferir("GR-11 resumo por categoria", "6 categorias, 64491", resumo.size + " categorias, " + soma)
+    fechar(antes)
+}
+
+test "fatura de exemplo: repetir não duplica" {
+    var antes = Placar.falhou
+    var token = novaConta("repetir")
+    var pdf = "fatura-exemplo/fatura-exemplo-nov2026.pdf"
+    var doc = lerFatura(token, pdf).documentId()
+    var denovo = lerFatura(token, pdf)
+    conferir("RP-01 reenvio reconhece o mesmo documento", doc + " true", denovo.documentId() + " " + denovo.duplicate())
+    var recusado = enviar(token, pdf, true)
+    conferir("RP-02 reenvio com recusa de repetido", "409", "" + recusado.status())
+    conferirContem("RP-03 código do erro", "DUPLICATE_DOCUMENT", recusado.corpo())
+    conferir("RP-04 duas confirmações", "200 200", confirmar(token, doc, "2026-11").status() + " " + confirmar(token, doc, "2026-11").status())
+    conferir("RP-05 depois da dupla confirmação", "6 transações, 64491 centavos, caixinhas 64491", situacao(token))
+    var terceiro = lerFatura(token, pdf)
+    confirmar(token, terceiro.documentId(), "2026-11")
+    conferir("RP-06 reenvio já importado e nova confirmação", "6 transações, 64491 centavos, caixinhas 64491", situacao(token))
+    conferir("RP-07 Dashboard depois das repetições", "64491", "" + painel(token, "2026-11").confirmedTotalMinor())
+    fechar(antes)
+}
+
+test "documento de outro usuário e arquivo falso" {
+    var antes = Placar.falhou
+    var dono = novaConta("dono")
+    var outro = novaConta("outro")
+    var doc = lerFatura(dono, "fatura-exemplo/fatura-exemplo-nov2026.pdf").documentId()
+    conferir("SG-01 ler revisão alheia", "403", "" + chamar("GET", "/api/documents/" + doc + "/review", outro, "").status())
+    conferir("SG-02 confirmar documento alheio", "403", "" + confirmar(outro, doc, "2026-11").status())
+    var chat = conversar(outro, "Analise", doc).reply()
+    conferirContem("SG-03 chat com documento alheio", "Acesso negado", chat)
+    conferir("SG-04 chat não vaza valores do dono", "false", "" + (chat.contains("644,91") || chat.contains("312,45")))
+    conferir("SG-05 nada gravado para ninguém", "0 transações, 0 centavos, caixinhas 0 / 0 transações, 0 centavos, caixinhas 0", situacao(dono) + " / " + situacao(outro))
+    conferir("SG-06 envio sem login", "401", "" + enviar("", "fatura-exemplo/fatura-exemplo-nov2026.pdf", false).status())
+    var falso = chamar("POST", "/api/documents/upload", dono, corpoDeEnvio(encoding.base64Encode("Isto nao e um PDF"), "falso.pdf", false))
+    conferir("SG-07 PDF falso", "400", "" + falso.status())
+    conferirContem("SG-08 código do erro", "INVALID_FILE", falso.corpo())
+    fechar(antes)
+}
+
+test "fatura no formato do Nubank" {
+    var antes = Placar.falhou
+    var token = novaConta("nubank")
+    var envio = lerFatura(token, "fatura-nubank/fatura-nubank-jan2026.pdf")
+    var rev = envio.review()
+    conferir("NU-01 lançamentos lidos", "11", "" + rev.extractedCount())
+    conferir("NU-02 lançamentos, na ordem do arquivo",
+        "05/12/2025 Supermercado Exemplo 21040 DEBIT TRANSACTION; 08/12/2025 Loja Ficticia - Parcela 2/5 8990 DEBIT TRANSACTION; 12/12/2025 Farmacia Modelo 4530 DEBIT TRANSACTION; 15/12/2025 Netflix.Com 4490 DEBIT TRANSACTION; 20/12/2025 Loja Virtual Teste 6000 DEBIT TRANSACTION; 22/12/2025 Estorno de Loja Virtual Teste 6000 CREDIT REFUND; 28/12/2025 Servico Exterior 5500 DEBIT TRANSACTION; 28/12/2025 IOF de Servico Exterior 193 DEBIT FEE; 02/01/2026 Restaurante Exemplo 7215 DEBIT TRANSACTION; 10/12/2025 Pagamento recebido 43025 DEBIT PAYMENT; 10/12/2025 Pessoa Ficticia - Parcela 1/3 3650 DEBIT TRANSACTION; ",
+        retrato(rev.transactions()))
+    conferir("NU-03 total impresso confere", "55608 true", rev.totals().get(rev.totals().size - 1).amountMinor() + " " + rev.reconciled())
+    conferir("NU-04 evidência página/linha em todos", "11", "" + rev.transactions().count((l: Lancamento) -> l.evidence().page() != null && l.evidence().row() != null))
+    var s = resumoDoUltimo(token)
+    conferir("NU-05 gastos mais pendências somam a fatura", "55608", "" + (s.expenseMinor() + s.pendingMinor()))
+    conferir("NU-06 pagamento anterior à parte, estorno descontado", "43025 0", s.billPaymentMinor() + " " + s.refundMinor())
+    conferir("NU-07 antes de confirmar", "0 transações, 0 centavos, caixinhas 0", situacao(token))
+    confirmar(token, envio.documentId(), "2026-01")
+    var salvo = somaTransacoes(transacoes(token))
+    conferir("NU-08 salvo mais pendente soma a fatura", "55608", "" + (salvo + s.pendingMinor()))
+    conferir("NU-09 Caixinhas com o mesmo total das transações", "" + salvo, "" + somaCaixinhas(caixinhas(token)))
+    conferir("NU-10 Dashboard de dez/2025 e jan/2026 com o mesmo total", "" + salvo, "" + (painel(token, "2025-12").confirmedTotalMinor() + painel(token, "2026-01").confirmedTotalMinor()))
+    fechar(antes)
+}
+
+test "extrato no formato do Neon, 48 linhas em 3 páginas" {
+    var antes = Placar.falhou
+    var token = novaConta("neon")
+    var envio = lerFatura(token, "extrato-neon/extrato-neon-nov2026.pdf")
+    var rev = envio.review()
+    var s = resumoDoUltimo(token)
+    conferir("NE-01 linhas do extrato", "48", "" + s.totalStatementRows())
+    conferir("NE-02 Pix recebidos", "9 = 447500", s.incomeCount() + " = " + s.incomeMinor())
+    conferir("NE-03 possíveis rendimentos de empresas", "3 = 274000", s.unverifiedPjIncomeCount() + " = " + s.unverifiedPjIncomeMinor())
+    conferir("NE-04 outras entradas", "6 = 173500", s.otherIncomeCount() + " = " + s.otherIncomeMinor())
+    conferir("NE-05 Pix a estabelecimentos no débito", "8 = 31364", s.expenseCount() + " = " + s.expenseMinor())
+    conferir("NE-06 Pix pessoais no débito, a revisar", "3 = 121416", s.pendingCount() + " = " + s.pendingMinor())
+    conferir("NE-07 Pix via cartão", "7 = 20960", s.creditOperationCount() + " = " + s.creditOperationMinor())
+    conferir("NE-08 pagamentos de fatura", "5 = 84170", s.billPaymentCount() + " = " + s.billPaymentMinor())
+    conferir("NE-09 candidatos a gasto", "18 = 173740", (s.expenseCount() + s.pendingCount() + s.creditOperationCount()) + " = " + (s.expenseMinor() + s.pendingMinor() + s.creditOperationMinor()))
+    conferir("NE-10 internas: contrapartidas e Viracrédito", "15 = 754818", s.internalTransferCount() + " = " + s.internalTransferMinor())
+    conferir("NE-11 contrapartida do Pix via cartão", "7", "" + rev.warnings().count((w: String) -> w.contains("Crédito para Pix via cartão")))
+    conferir("NE-12 Viracrédito: aplicações, resgates, pagamento", "5 2 1", rev.warnings().count((w: String) -> w.contains("Aplicação Viracrédito")) + " " + rev.warnings().count((w: String) -> w.contains("Resgate Viracrédito")) + " " + rev.warnings().count((w: String) -> w.contains("Pagamento Viracrédito")))
+    conferir("NE-13 cashback da mensalidade", "0", rev.transactions().filter((l: Lancamento) -> l.descriptionRaw().contains("Cashback")).map((l: Lancamento) -> "" + l.amountMinor()).join(", "))
+    conferir("NE-14 dois Pix iguais em dias diferentes ficam", "02/11/2026=60000, 08/11/2026=60000", rev.transactions().filter((l: Lancamento) -> l.descriptionRaw().contains("Carla")).map((l: Lancamento) -> l.date() + "=" + l.amountMinor()).join(", "))
+    conferir("NE-15 lançamentos por página, com evidência", "15 13 5", rev.transactions().count((l: Lancamento) -> temEvidencia(l) && l.evidence().page() == 1) + " " + rev.transactions().count((l: Lancamento) -> temEvidencia(l) && l.evidence().page() == 2) + " " + rev.transactions().count((l: Lancamento) -> temEvidencia(l) && l.evidence().page() == 3))
+    conferir("NE-16 período impresso", "1", "" + rev.warnings().count((w: String) -> w.contains("01/11/2026 a 14/11/2026")))
+    conferir("NE-17 antes de confirmar", "0 transações, 0 centavos, caixinhas 0", situacao(token))
+    confirmar(token, envio.documentId(), "2026-11")
+    var salvo = somaTransacoes(transacoes(token))
+    conferir("NE-18 grava só o que a leitura confirmou", "" + (s.expenseMinor() + s.creditOperationMinor()), "" + salvo)
+    conferir("NE-19 Caixinhas e Dashboard com o mesmo total", salvo + " " + salvo, somaCaixinhas(caixinhas(token)) + " " + painel(token, "2026-11").confirmedTotalMinor())
+    conferir("NE-20 pessoais, pagamentos e entradas não gravados", "0", "" + transacoes(token).count((t: Transacao) -> t.description().contains("Carla") || t.description().contains("Igor") || t.description().contains("fatura") || t.description().contains("Ltda")))
+    fechar(antes)
+}
+
+test "resumo" {
+    resumoFinal()
+}

@@ -1,0 +1,26 @@
+// Gera os PDFs sintéticos (nenhum dado real) de tests/fixtures. Uso, na raiz do repositório:
+//   kof run tests/geradores/gerar_fixtures.kf
+// Outra pasta de saída: variável de ambiente FIXTURES (padrão tests/fixtures); as subpastas são criadas.
+import tests.geradores.faturas.Pdf
+import tests.geradores.faturas.Nubank
+import tests.geradores.faturas.Neon
+
+void gravar(String pasta, String nome, String pdf) {
+    Directory(pasta).createDirectories()
+    var destino = pasta + "/" + nome
+    if (!File(destino).writeBytes(bytesDoPdf(pdf))) {
+        println("Falha ao gravar " + destino)
+        process.exit(1)
+    }
+    println("Gerado: " + destino)
+}
+
+main() {
+    var raiz = "tests/fixtures"
+    var outra = config.env("FIXTURES")
+    if (outra != null && outra.trim() != "") {
+        raiz = outra.trim()
+    }
+    gravar(raiz + "/fatura-nubank", "fatura-nubank-jan2026.pdf", pdfFaturaNubank())
+    gravar(raiz + "/extrato-neon", "extrato-neon-nov2026.pdf", pdfExtratoNeon())
+}

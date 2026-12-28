@@ -17,8 +17,8 @@ Rode os comandos na pasta raiz do repositório.
    `tests\fixtures\fatura-exemplo\fatura-exemplo-nov2026.pdf`.
    Se aparecer que o documento já foi enviado, suba de novo com `-Reset`.
 4. **Conferir a resposta do chat** com a tabela abaixo: pagamento de R$ 1.020,00 fora dos gastos, total de R$ 644,91,
-   parcela 3/5 da Renner, IOF como tarifa. Depois use os botões (Ver meus gastos, Organizar caixinhas) e veja se os
-   valores batem com a tabela.
+   parcela 3/5 da Renner, IOF como tarifa. Depois use os quatro botões (Entender meus gastos, Organizar meus gastos,
+   Entender como gastei nesse período, Revisar movimentações) e veja se os valores batem com a tabela.
 5. **Chat com IA** (opcional, gasta crédito da OpenAI): crie o arquivo `.env` com a linha
    `OPENAI_API_KEY=sua-chave` (o `.gitignore` já protege esse arquivo), suba com
    ```powershell
@@ -31,6 +31,12 @@ Rode os comandos na pasta raiz do repositório.
    ```
    Hoje dá 33 de 35: as 2 falhas (ações do chat com documento e prévia das caixinhas) já existiam na `main` antes desta branch.
    Os testes de estorno e do pagamento da fatura anterior estão nesse script.
+   Testes em Kof, com contas próprias e uma linha por caso:
+   ```powershell
+   $env:BASE_URL = "http://localhost:8000"
+   kof test tests/faturas_test.kf
+   kof test tests/contratos_test.kf
+   ```
 7. **Parar o app**: `powershell -ExecutionPolicy Bypass -File scripts\qa.ps1 -Stop`
 8. **Ver o que mudou no código**: `git diff main -- backend/`
 
@@ -38,8 +44,8 @@ Rode os comandos na pasta raiz do repositório.
 
 | Linha | Data | Valor | O que é | Conta como gasto? |
 |---|---|---|---|---|
-| Data de fechamento | 03/12/2026 | — | data da fatura | — |
-| Vencimento | 10/12/2026 | — | data da fatura | — |
+| Data de fechamento | 03/12/2026 | — | impressa no PDF; o app não informa | — |
+| Vencimento | 10/12/2026 | — | impressa no PDF; o app não informa | — |
 | Saldo anterior | — | 1.020,00 | fatura passada | não |
 | Pagamento de fatura | 10/11 | -1.020,00 | pagamento da fatura passada | **não** (dupla contagem) |
 | Supermercado Bom Preco | 04/11 | 312,45 | mercado | sim |
@@ -59,7 +65,7 @@ Conta: 312,45 + 23,90 + 58,70 + 55,90 + 129,90 + 86,00 − 23,90 + 1,96 = **644,
 Enviar o PDF em `POST /api/documents/upload` (ou pelo botão **+** do chat) e conferir:
 
 1. Ano das compras = **2026** (as linhas só têm dia/mês; o ano vem do fechamento/vencimento).
-2. Mês da fatura = **2026-11**. As linhas de vencimento (10/12/2026) e fechamento (03/12/2026) **não** viram compra; o app ainda não guarda essas datas.
+2. Mês da fatura = **2026-11**. As linhas de vencimento (10/12/2026) e fechamento (03/12/2026) **não** viram compra; o app não guarda nem informa essas datas.
 3. Cada compra com a data da própria linha (Supermercado em 2026-11-04, Renner em 2026-11-18 etc.).
 4. "Pagamento de fatura" e "Saldo anterior" **fora** dos gastos.
 5. Estorno reconhecido como crédito, não como gasto de R$ 23,90. Ao gravar, ele anula o Uber da mesma fatura:
@@ -77,7 +83,7 @@ Depois de importar e confirmar a fatura, perguntar no chat:
 
 | Pergunta | Resposta certa |
 |---|---|
-| Quando vence essa fatura? | Diz que ainda não tem essa informação (o app não guarda o vencimento); não inventar data |
+| Quando vence essa fatura? Quando fecha? | Diz que não tem essa informação, sem data e sem repetir o resumo (o app não informa vencimento nem fechamento) |
 | Qual o total da fatura? | R$ 644,91 |
 | Qual foi minha maior compra? | Supermercado Bom Preco, R$ 312,45 |
 | Quanto gastei com farmácia? | R$ 58,70 |

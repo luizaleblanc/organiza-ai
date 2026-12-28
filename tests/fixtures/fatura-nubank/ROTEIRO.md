@@ -1,8 +1,9 @@
 # Fatura no formato do Nubank: respostas certas
 
-Fatura **sintética** (nenhum dado real), gerada por `gerar_fatura_nubank.py` → `fatura-nubank-jan2026.pdf`.
+Fatura **sintética** (nenhum dado real), gerada em Kof por `tests/geradores/faturas/Nubank.kf` → `fatura-nubank-jan2026.pdf`.
+Para gerar de novo, na raiz do repositório: `kof run tests/geradores/gerar_fixtures.kf`.
 Imita o PDF do Nubank: capa, simulações, resumo com limites e a seção TRANSAÇÕES, com o texto em células soltas.
-O teste automático está em `scripts/test_gate5_finance_import.ps1` ("Nubank PDF").
+Os testes automáticos estão em `tests/faturas_test.kf` (casos NU) e `scripts/test_gate5_finance_import.ps1` ("Nubank PDF").
 
 Fatura de **janeiro de 2026** (vence em 10/01/2026), período de 03/12/2025 a 03/01/2026.
 
