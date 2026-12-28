@@ -1,0 +1,197 @@
+import apoio.Cliente
+
+// Gasto avulso pelo chat: caixinha depois de valor aproximado, data dita e parcela.
+// As datas são calculadas a partir do dia em que o teste roda.
+
+record NoMes(String categoryName, Double spentThisMonth)
+
+// Data local do servidor (UTC-3), "AAAA-MM-DD".
+String hojeLocal() {
+    var agora: Long = time.now()
+    return time.formatInstantIso(agora - 10800000).substring(0, 10)
+}
+
+String diaMes(String iso) {
+    return iso.substring(8, 10) + "/" + iso.substring(5, 7)
+}
+
+String diaMesAno(String iso) {
+    return diaMes(iso) + "/" + iso.substring(0, 4)
+}
+
+// "centavos|caixinha|descrição" de cada gasto gravado.
+String gravado(String token) {
+    var potes = caixinhas(token)
+    var saida = ""
+    for (var t in transacoes(token)) {
+        var dele = potes.filter((c: Caixinha) -> c.id() == t.envelopeId())
+        var pote = "sem caixinha"
+        if (dele.size == 1) {
+            pote = dele.get(0).categoryName()
+        }
+        saida += centavos(t.value()) + "|" + pote + "|" + t.description() + "; "
+    }
+    if (saida == "") {
+        return "nada gravado"
+    }
+    return saida
+}
+
+// Data gravada de cada gasto, na ordem.
+String datas(String token) {
+    var saida = ""
+    for (var t in transacoes(token)) {
+        var criado = t.createdAt()
+        if (criado != null) {
+            saida += criado.substring(0, 10) + "; "
+        }
+    }
+    return saida
+}
+
+String duas(String primeira, String segunda) {
+    var token = novaConta("avulso")
+    conversar(token, primeira, "")
+    conversar(token, segunda, "")
+    return gravado(token)
+}
+
+String uma(String mensagem) {
+    var token = novaConta("avulso")
+    conversar(token, mensagem, "")
+    return gravado(token)
+}
+
+Long gastoNoMes(String token) {
+    var lista = json.decode<List<NoMes>>(exigir(chamar("GET", "/api/envelopes/overview", token, ""), 200, "caixinhas do mês"))
+    var soma: Long = 0
+    for (var c in lista) {
+        soma = soma + centavos(c.spentThisMonth())
+    }
+    return soma
+}
+
+test "A: caixinha e assunto chegam ao registro depois do valor aproximado" {
+    var antes = Placar.falhou
+    conferir("A-01 caixinha nova citada", "2700|Pet|pet; ", duas("gastei uns 30 na caixinha Pet", "27"))
+    conferir("A-02 categoria e caixinha citada", "2700|Pet|mercado; ", duas("gastei uns 30 no mercado na caixinha Pet", "27"))
+    conferir("A-03 assunto sem categoria: igual ao registro direto", uma("gastei 27 no petshop"), duas("gastei uns 30 no petshop", "27"))
+    conferir("A-04 uber continua em Transporte", "2700|Transporte|transporte; ", duas("gastei uns 30 no uber", "27"))
+    conferir("A-05 dois gastos com categoria", "nada gravado", duas("gastei uns 30 no mercado e 20 no uber", "27"))
+    conferir("A-06 dois gastos sem categoria", "nada gravado", duas("gastei uns 30 no petshop e no chaveiro", "27"))
+    conferir("A-07 faixa de valor com um assunto só", "2700|Outros|petshop; ", duas("gastei entre 30 e 40 no petshop", "27"))
+    fechar(antes)
+}
+
+test "B: a data dita é a data gravada" {
+    var antes = Placar.falhou
+    var hoje = hojeLocal()
+    var inicioDoMes = hoje.substring(0, 8) + "01"
+    var mesPassado = time.addDays(inicioDoMes, -1).substring(0, 8) + "01"
+
+    var token = novaConta("data")
+    conversar(token, "gastei 45 no uber dia " + diaMes(inicioDoMes), "")
+    conferir("B-01 data deste mês", inicioDoMes + "; ", datas(token))
+
+    token = novaConta("data")
+    conversar(token, "gastei 45 no uber dia " + diaMesAno(mesPassado), "")
+    conferir("B-02 data de mês anterior", mesPassado + "; ", datas(token))
+    conferir("B-03 não soma no mês atual em Caixinhas", "0", "" + gastoNoMes(token))
+    conferir("B-04 não soma no mês atual no Dashboard", "0", "" + painel(token, hoje.substring(0, 7)).confirmedTotalMinor())
+    conferir("B-05 soma no mês dela no Dashboard", "4500", "" + painel(token, mesPassado.substring(0, 7)).confirmedTotalMinor())
+
+    var amanha = time.addDays(hoje, 1)
+    if (amanha.substring(0, 4) == hoje.substring(0, 4)) {
+        var anoAnterior = "" + (hoje.substring(0, 4).toInt() - 1) + amanha.substring(4)
+        token = novaConta("data")
+        conversar(token, "gastei 45 no uber em " + diaMes(amanha), "")
+        conferir("B-06 dd/mm que cairia no futuro é do ano anterior", anoAnterior + "; ", datas(token))
+    }
+
+    token = novaConta("data")
+    var resposta = conversar(token, "gastei 45 no uber dia 31/02", "")
+    conferir("B-07 data inválida não salva", "nada gravado", gravado(token))
+    conferirContem("B-08 data inválida: pergunta a data", "qual foi a data", resposta.reply())
+
+    token = novaConta("data")
+    var anoQueVem = "" + (hoje.substring(0, 4).toInt() + 1)
+    resposta = conversar(token, "gastei 45 no uber dia 10/01/" + anoQueVem, "")
+    conferir("B-09 ano no futuro não salva", "nada gravado", gravado(token))
+    conferirContem("B-10 ano no futuro: pergunta a data", "qual foi a data", resposta.reply())
+
+    token = novaConta("data")
+    conversar(token, "gastei uns 45 no uber dia " + diaMesAno(mesPassado), "")
+    conversar(token, "27", "")
+    conferir("B-11 valor aproximado com data mantém a data", mesPassado + "; ", datas(token))
+
+    token = novaConta("data")
+    conversar(token, "gastei 45 no uber ontem", "")
+    conferir("B-12 ontem", time.addDays(hoje, -1) + "; ", datas(token))
+
+    token = novaConta("data")
+    conversar(token, "gastei 10 no mercado dia " + diaMesAno(mesPassado) + " e 20 no uber dia " + diaMesAno(inicioDoMes), "")
+    conferir("B-13 duas datas, cada gasto na sua", mesPassado + "; " + inicioDoMes + "; ", datas(token))
+
+    token = novaConta("data")
+    conversar(token, "gastei 45 no uber", "")
+    conferir("B-14 sem data fica hoje", time.todayIso() + "; ", datas(token))
+    fechar(antes)
+}
+
+// "descrição=data" de cada gasto, na ordem.
+String quando(String token) {
+    var saida = ""
+    for (var t in transacoes(token)) {
+        var criado = t.createdAt()
+        if (criado != null) {
+            saida += t.description() + "=" + criado.substring(0, 10) + "; "
+        }
+    }
+    return saida
+}
+
+test "B: hoje também é data dita" {
+    var antes = Placar.falhou
+    var hoje = hojeLocal()
+    var ontem = time.addDays(hoje, -1)
+
+    var token = novaConta("hoje")
+    conversar(token, "gastei 20 no mercado hoje e 45 no uber ontem", "")
+    conferir("B-15 mercado hoje, uber ontem", "mercado=" + hoje + "; transporte=" + ontem + "; ", quando(token))
+
+    token = novaConta("hoje")
+    conversar(token, "gastei 45 no uber ontem e 20 no mercado hoje", "")
+    conferir("B-16 ordem trocada", "transporte=" + ontem + "; mercado=" + hoje + "; ", quando(token))
+
+    token = novaConta("hoje")
+    var resposta = conversar(token, "gastei 20 no mercado hoje", "")
+    conferir("B-17 só hoje", "mercado=" + hoje + "; ", quando(token))
+    conferir("B-18 hoje não mostra 'Data registrada'", "false", "" + resposta.reply().contains("Data registrada"))
+
+    token = novaConta("hoje")
+    conversar(token, "gastei uns 30 no uber hoje", "")
+    conversar(token, "27", "")
+    conferir("B-19 valor aproximado de hoje", "transporte=" + hoje + "; ", quando(token))
+
+    token = novaConta("hoje")
+    conversar(token, "gastei 20 no mercado e 45 no uber ontem", "")
+    conferir("B-20 uma data só vale para os dois", "mercado=" + ontem + "; transporte=" + ontem + "; ", quando(token))
+    fechar(antes)
+}
+
+test "C: parcelado registra uma parcela e avisa" {
+    var antes = Placar.falhou
+    var token = novaConta("parcela")
+    var resposta = conversar(token, "comprei um tenis em 3x de 50 reais", "")
+    conferir("C-01 salva uma parcela", "5000|Compras|compras; ", gravado(token))
+    conferirContem("C-02 diz que é uma parcela", "só uma parcela de R$ 50,00", resposta.reply())
+    conferirContem("C-03 diz que as outras não foram lançadas", "não foram lançadas", resposta.reply())
+    token = novaConta("parcela")
+    resposta = conversar(token, "gastei 50 no uber", "")
+    conferir("C-04 gasto à vista sem aviso de parcela", "false", "" + resposta.reply().contains("parcela"))
+    fechar(antes)
+}
+
+test "resumo" {
+    resumoFinal()
+}
