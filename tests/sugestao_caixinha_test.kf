@@ -182,6 +182,126 @@ test "C3: as opções também vão no texto" {
     fechar(antes)
 }
 
+record Pote(String id, String categoryName, String? bucket, Double limitAmount, Double spentThisMonth, String status)
+
+List<Pote> visao(String token) {
+    return json.decode<List<Pote>>(exigir(chamar("GET", "/api/envelopes/overview", token, ""), 200, "visão das caixinhas"))
+}
+
+// "limite|gasto|status" da caixinha, em centavos.
+String situacao(String token, String nome) {
+    for (var p in visao(token)) {
+        if (p.categoryName() == nome) {
+            return centavos(p.limitAmount()) + "|" + centavos(p.spentThisMonth()) + "|" + p.status()
+        }
+    }
+    return "sem caixinha " + nome
+}
+
+Pote? pote(String token, String nome) {
+    var achados = visao(token).filter((p: Pote) -> p.categoryName() == nome)
+    if (achados.isEmpty()) {
+        return null
+    }
+    return achados.get(0)
+}
+
+void editarLimite(String token, String nome, String limite) {
+    var alvo = pote(token, nome)
+    if (alvo != null) {
+        exigir(chamar("PUT", "/api/envelopes/" + alvo.id(), token, "{\"categoryName\":\"" + nome + "\",\"limitAmount\":" + limite + "}"), 200, "editar limite")
+    }
+}
+
+String avisos(String token) {
+    return exigir(chamar("GET", "/api/notifications", token, ""), 200, "avisos")
+}
+
+test "limite: caixinha de gasto avulso nasce sem limite" {
+    var antes = Placar.falhou
+    var token = novaConta("limite-nova")
+    falar(token, "gastei 30 reais em cafeteria")
+    falar(token, "Criar caixinha Cafeteria")
+    conferir("L-01 criada pela sugestão", "0|3000|EM_DIA", situacao(token, "Cafeteria"))
+
+    token = novaConta("limite-categoria")
+    falar(token, "gastei 30 reais em cafeteria")
+    falar(token, "Usar Alimentação")
+    conferir("L-02 da categoria", "0|3000|EM_DIA", situacao(token, "Alimentação"))
+
+    token = novaConta("limite-citada")
+    var fala = falar(token, "gastei 20 na caixinha Pet")
+    conferir("L-03 citada pelo nome", "0|2000|EM_DIA", situacao(token, "Pet"))
+    fala = falar(token, "gastei 5000 na caixinha Pet")
+    conferir("L-04 gasto alto continua sem status de alerta", "0|502000|EM_DIA", situacao(token, "Pet"))
+    conferir("L-05 sem frase de limite", "false", "" + (fala.reply().contains("limite planejado") || fala.reply().contains("80%")))
+    conferir("L-06 sem aviso nas notificações", "false", "" + (avisos(token).contains("ENVELOPE_")))
+    conferirContem("L-07 consulta diz que não há limite", "não tem limite definido", falar(token, "quanto gastei na caixinha Pet?").reply())
+
+    token = novaConta("limite-outros")
+    falar(token, "gastei 20 reais")
+    falar(token, "Usar Outros")
+    conferir("L-08 Outros", "0|2000|EM_DIA", situacao(token, "Outros"))
+
+    token = novaConta("limite-rota")
+    exigir(chamar("POST", "/api/transactions", token, "{\"description\":\"onibus\",\"amount\":15,\"category\":\"TRANSPORT\",\"currency\":\"BRL\"}"), 200, "transação")
+    conferir("L-09 lançamento pela rota de transações", "0|1500|EM_DIA", situacao(token, "Transporte"))
+    fechar(antes)
+}
+
+test "limite: o que a pessoa definiu não muda" {
+    var antes = Placar.falhou
+    var token = novaConta("limite-editado")
+    falar(token, "gastei 30 reais em cafeteria")
+    falar(token, "Criar caixinha Cafeteria")
+    editarLimite(token, "Cafeteria", "200.0")
+    falar(token, "gastei 10 na padaria")
+    falar(token, "Usar Alimentação")
+    var um = pote(token, "Cafeteria")
+    var outro = pote(token, "Alimentação")
+    if (um != null && outro != null) {
+        conferir("L-10 as duas no mesmo grupo", "" + um.bucket(), "" + outro.bucket())
+    }
+    conferir("L-11 limite editado fica", "20000|3000|EM_DIA", situacao(token, "Cafeteria"))
+    conferir("L-12 a outra nasce sem limite", "0|1000|EM_DIA", situacao(token, "Alimentação"))
+    var fala = falar(token, "gastei 140 em cafeteria")
+    conferir("L-13 alerta com limite", "20000|17000|ALERTA", situacao(token, "Cafeteria"))
+    conferirContem("L-14 frase de alerta", "já passou de 80% do limite", fala.reply())
+    fala = falar(token, "gastei 50 em cafeteria")
+    conferir("L-15 estourada com limite", "20000|22000|ESTOURADA", situacao(token, "Cafeteria"))
+    conferirContem("L-16 frase de estouro", "passou do limite", fala.reply())
+    exigir(chamar("POST", "/api/envelopes/from-chips", token, "{\"fixed\":[\"Aluguel\"],\"variable\":[]}"), 200, "chips")
+    conferir("L-17 chips depois não mexem no limite editado", "20000|22000|ESTOURADA", situacao(token, "Cafeteria"))
+    conferir("L-18 nem dão limite à caixinha sem limite", "0|1000|EM_DIA", situacao(token, "Alimentação"))
+    fechar(antes)
+}
+
+test "limite: editado pelo chat também não muda" {
+    var antes = Placar.falhou
+    var token = novaConta("limite-chat")
+    falar(token, "gastei 30 reais em cafeteria")
+    falar(token, "Criar caixinha Cafeteria")
+    falar(token, "muda o limite da caixinha Cafeteria para 200")
+    conferir("L-21 limite definido pelo chat", "20000|3000|EM_DIA", situacao(token, "Cafeteria"))
+    falar(token, "gastei 10 na padaria")
+    falar(token, "Usar Alimentação")
+    conferir("L-22 outra caixinha no grupo não mexe nele", "20000|3000|EM_DIA", situacao(token, "Cafeteria"))
+    falar(token, "gastei 5 na caixinha Pet")
+    exigir(chamar("POST", "/api/envelopes/from-chips", token, "{\"fixed\":[\"Aluguel\"],\"variable\":[]}"), 200, "chips")
+    conferir("L-23 nem os chips depois", "20000|3000|EM_DIA", situacao(token, "Cafeteria"))
+    fechar(antes)
+}
+
+test "limite: chips do onboarding continuam com limite" {
+    var antes = Placar.falhou
+    var token = novaConta("limite-chips")
+    exigir(chamar("POST", "/api/envelopes/from-chips", token, "{\"fixed\":[\"Aluguel\"],\"variable\":[\"Alimentação\"]}"), 200, "chips")
+    var lista = visao(token)
+    conferir("L-19 duas caixinhas", "2", "" + lista.size)
+    conferir("L-20 as duas com limite", "2", "" + lista.filter((p: Pote) -> p.limitAmount() > 0.0).size)
+    fechar(antes)
+}
+
 test "resumo" {
     resumoFinal()
 }

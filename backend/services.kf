@@ -515,7 +515,7 @@ ExpenseBox chooseExpenseEnvelope(String userId, EnvelopeEntity? mentioned, Strin
 // Controle estrito do onboarding (OnboardingExpenseControlRow + OnboardingChipAllocationRow)
 // =========================================================
 
-record TransactionResult(TransactionOutput transaction, Bool envelopeCreated, Bool rebalanced, String? bucket, String? controlStatus)
+record TransactionResult(TransactionOutput transaction, Bool envelopeCreated, String? bucket, String? controlStatus)
 
 String onboardingControlStatus(Long spentCents, Long plannedCents) {
     if (spentCents <= 0) {
@@ -561,79 +561,6 @@ Category? resolveCategoryForEnvelopeName(String name) {
     return categoryByPortugueseLabel(name)
 }
 
-String envelopePlanBucket(EnvelopeEntity e, BudgetModelType model, List<BucketSummaryDTO> plan) {
-    if (e.bucket != null && e.bucket != "") {
-        return nullToText(e.bucket)
-    }
-    if (isReserveEnvelopeName(e.categoryName)) {
-        return planReserveBucket(model)
-    }
-    var cat = resolveCategoryForEnvelopeName(e.categoryName)
-    if (cat != null) {
-        return nullToText(planBucketFor(model, plan, cat))
-    }
-    return ""
-}
-
-Long bucketCeilingCents(List<BucketSummaryDTO> plan, String bucketName) {
-    var matches = plan.filter((b: BucketSummaryDTO) -> b.name == bucketName)
-    if (matches.isEmpty()) {
-        return 0
-    }
-    return toCents(matches.get(0).amount)
-}
-
-Bool isAutoCreatedCategoryEnvelope(EnvelopeEntity e, List<OnboardingChipAllocationRow> chips) {
-    if (e.bucket == null || e.bucket == "" || e.movingAverageMonths != 0 || e.limitType != EnvelopeLimitType.FIXED) {
-        return false
-    }
-    var byLabel = categoryByPortugueseLabel(e.categoryName)
-    if (byLabel == null) {
-        return isFreeEnvelopeName(e.categoryName) && !isReserveEnvelopeName(e.categoryName)
-    }
-    var chipCats = chips.map((c: OnboardingChipAllocationRow) -> c.category())
-    return !chipCats.contains(byLabel.name())
-}
-
-// Rebalanceia apenas as caixinhas auto-criadas no bucket para respeitar o teto do bucket
-// sem tocar em caixinhas manuais nem nas criadas por chips do onboarding.
-Bool rebalanceAutoEnvelopesInBucket(UserEntity user, String bucketName, String? skipCategoryLabel) {
-    if (!onboardingCompleted(user) || bucketName == "") {
-        return false
-    }
-    var model = user.budgetModel
-    var plan = buildBudgetBuckets(model, userSalary(user))
-    var ceilingCents = bucketCeilingCents(plan, bucketName)
-    var chips = listOnboardingChipsByUser(user.id)
-    var inBucket = findEnvelopesByUserId(user.id).filter((e: EnvelopeEntity) -> envelopePlanBucket(e, model, plan) == bucketName)
-    var autoEnvs: List<EnvelopeEntity> = listOf()
-    var fixedCents: Long = 0
-    for (var e in inBucket) {
-        if (isAutoCreatedCategoryEnvelope(e, chips)) {
-            autoEnvs.add(e)
-        } else {
-            fixedCents = fixedCents + toCents(e.limitAmount)
-        }
-    }
-    if (autoEnvs.isEmpty()) {
-        return false
-    }
-    var availableCents = ceilingCents - fixedCents
-    if (availableCents < 0) {
-        availableCents = 0
-    }
-    var perAutoCents = availableCents / autoEnvs.size
-    var perAutoReais = centsToReais(perAutoCents)
-    var changed = false
-    for (var ae in autoEnvs) {
-        if ((skipCategoryLabel == null || ae.categoryName != skipCategoryLabel) && toCents(ae.limitAmount) != perAutoCents) {
-            saveEnvelope(EnvelopeEntity(ae.id, ae.userId, ae.categoryName, perAutoReais, ae.currentSpent, ae.limitType, ae.movingAverageMonths, ae.createdAt, ae.bucket))
-            changed = true
-        }
-    }
-    return changed
-}
-
 // Reconstroi as linhas de controle do onboarding preservando os gastos reais do mes em TransactionRow.
 List<OnboardingExpenseControlRow> saveOnboardingControlForUser(UserEntity user) {
     if (!onboardingCompleted(user)) {
@@ -642,9 +569,6 @@ List<OnboardingExpenseControlRow> saveOnboardingControlForUser(UserEntity user) 
     }
     var model = user.budgetModel
     var plan = buildBudgetBuckets(model, userSalary(user))
-    for (var b in plan) {
-        rebalanceAutoEnvelopesInBucket(user, b.name, null)
-    }
     var monthTxs = findTransactionsByUserIdAndCreatedAtAfter(user.id, monthStartIso())
     var envelopes = findEnvelopesByUserId(user.id)
     var chips = listOnboardingChipsByUser(user.id)
@@ -810,53 +734,28 @@ OnboardingExpenseControlRow? syncOnboardingControlSpentOn(TransactionRow txRow, 
     return syncOnboardingControlSpentOn(DbConn.handle, transactionFromRow(txRow), user)
 }
 
-// Gasto numa categoria sem caixinha: cria a caixinha automaticamente com o nome em portugues
-// (categoryLabel, ex.: "Transporte"), no bucket do modelo do usuario e rebalanceando caixinhas
-// auto-criadas para nao ultrapassar o teto do bucket quando o onboarding esta concluido.
+// Caixinha criada a partir de um gasto: limite 0 ("Sem limite"), no bucket do modelo do usuario. O app
+// nunca inventa limite nem mexe no das outras; quem define e a pessoa.
+EnvelopeEntity createBoxWithoutLimit(UserEntity user, String name, Category category) {
+    var plan = buildBudgetBuckets(user.budgetModel, userSalary(user))
+    var bucket = nullToText(planBucketFor(user.budgetModel, plan, category))
+    var created = createEnvelope(EnvelopeEntity("", user.id, name, 0.0, 0.0, EnvelopeLimitType.FIXED, 0, nowIso(), textOrNull(bucket)))
+    if (onboardingCompleted(user)) {
+        saveOnboardingControlForUser(user)
+    }
+    return created
+}
+
+// Gasto numa categoria sem caixinha: cria a caixinha com o nome em portugues (categoryLabel, ex.: "Transporte").
 EnvelopeEntity? autoCreateCategoryEnvelope(String userId, Category category) {
     var user = findUserById(userId)
     if (user == null) {
         return null
     }
-    var model = user.budgetModel
-    var plan = buildBudgetBuckets(model, userSalary(user))
-    var bucket = nullToText(planBucketFor(model, plan, category))
-    if (!onboardingCompleted(user)) {
-        var share = 1 + findEnvelopesByUserId(userId).filter((e: EnvelopeEntity) -> nullToText(e.bucket) == bucket).size
-        var limit = chipLimit(plan, bucket, share)
-        return createEnvelope(EnvelopeEntity("", userId, categoryLabel(category), limit, 0.0, EnvelopeLimitType.FIXED, 0, nowIso(), textOrNull(bucket)))
-    }
-
-    var ceilingCents = bucketCeilingCents(plan, bucket)
-    var chips = listOnboardingChipsByUser(userId)
-    var inBucket = findEnvelopesByUserId(userId).filter((e: EnvelopeEntity) -> envelopePlanBucket(e, model, plan) == bucket)
-    var autoEnvs: List<EnvelopeEntity> = listOf()
-    var fixedCents: Long = 0
-    for (var e in inBucket) {
-        if (isAutoCreatedCategoryEnvelope(e, chips)) {
-            autoEnvs.add(e)
-        } else {
-            fixedCents = fixedCents + toCents(e.limitAmount)
-        }
-    }
-    var availableCents = ceilingCents - fixedCents
-    if (availableCents < 0) {
-        availableCents = 0
-    }
-    var perAutoCents = availableCents / (autoEnvs.size + 1)
-    var perAutoReais = centsToReais(perAutoCents)
-    for (var ae in autoEnvs) {
-        if (toCents(ae.limitAmount) != perAutoCents) {
-            saveEnvelope(EnvelopeEntity(ae.id, ae.userId, ae.categoryName, perAutoReais, ae.currentSpent, ae.limitType, ae.movingAverageMonths, ae.createdAt, ae.bucket))
-        }
-    }
-    var created = createEnvelope(EnvelopeEntity("", userId, categoryLabel(category), perAutoReais, 0.0, EnvelopeLimitType.FIXED, 0, nowIso(), textOrNull(bucket)))
-    saveOnboardingControlForUser(user)
-    return created
+    return createBoxWithoutLimit(user, categoryLabel(category), category)
 }
 
-// Gasto com assunto/categoria falado diferente das caixinhas do onboarding: cria automaticamente
-// uma nova caixinha 100% editável (nome livre em português) no bucket correspondente do modelo.
+// Assunto ou caixinha citada que ainda nao existe: caixinha de nome livre, 100% editavel.
 EnvelopeEntity? autoCreateCustomEditableEnvelope(String userId, String customTopic, Category fallbackCategory) {
     var cleanTopic = customTopic.trim()
     if (cleanTopic == "" || envelopeNameError(cleanTopic) != null) {
@@ -870,41 +769,7 @@ EnvelopeEntity? autoCreateCustomEditableEnvelope(String userId, String customTop
     if (user == null) {
         return null
     }
-    var model = user.budgetModel
-    var plan = buildBudgetBuckets(model, userSalary(user))
-    var bucket = nullToText(planBucketFor(model, plan, fallbackCategory))
-    if (!onboardingCompleted(user)) {
-        var share = 1 + findEnvelopesByUserId(userId).filter((e: EnvelopeEntity) -> nullToText(e.bucket) == bucket).size
-        var limit = chipLimit(plan, bucket, share)
-        return createEnvelope(EnvelopeEntity("", userId, cleanTopic, limit, 0.0, EnvelopeLimitType.FIXED, 0, nowIso(), textOrNull(bucket)))
-    }
-
-    var ceilingCents = bucketCeilingCents(plan, bucket)
-    var chips = listOnboardingChipsByUser(userId)
-    var inBucket = findEnvelopesByUserId(userId).filter((e: EnvelopeEntity) -> envelopePlanBucket(e, model, plan) == bucket)
-    var autoEnvs: List<EnvelopeEntity> = listOf()
-    var fixedCents: Long = 0
-    for (var e in inBucket) {
-        if (isAutoCreatedCategoryEnvelope(e, chips)) {
-            autoEnvs.add(e)
-        } else {
-            fixedCents = fixedCents + toCents(e.limitAmount)
-        }
-    }
-    var availableCents = ceilingCents - fixedCents
-    if (availableCents < 0) {
-        availableCents = 0
-    }
-    var perAutoCents = availableCents / (autoEnvs.size + 1)
-    var perAutoReais = centsToReais(perAutoCents)
-    for (var ae in autoEnvs) {
-        if (toCents(ae.limitAmount) != perAutoCents) {
-            saveEnvelope(EnvelopeEntity(ae.id, ae.userId, ae.categoryName, perAutoReais, ae.currentSpent, ae.limitType, ae.movingAverageMonths, ae.createdAt, ae.bucket))
-        }
-    }
-    var created = createEnvelope(EnvelopeEntity("", userId, cleanTopic, perAutoReais, 0.0, EnvelopeLimitType.FIXED, 0, nowIso(), textOrNull(bucket)))
-    saveOnboardingControlForUser(user)
-    return created
+    return createBoxWithoutLimit(user, cleanTopic, fallbackCategory)
 }
 
 // O transaction {} fica numa funcao propria: dentro de um try, o kof 0.6.3 para com "Internal compiler
@@ -1084,16 +949,9 @@ TransactionResult persistTransactionAt(String description, Double amount, Catego
     }
 
     var bucketName: String? = textOrNull("")
-    var autoCountBefore = 0
     if (user != null) {
         var plan = buildBudgetBuckets(user.budgetModel, userSalary(user))
         bucketName = planBucketFor(user.budgetModel, plan, category)
-        if (!hadEnvelope && onboardingCompleted(user) && bucketName != null) {
-            var chips = listOnboardingChipsByUser(userId)
-            autoCountBefore = findEnvelopesByUserId(userId)
-                .filter((e: EnvelopeEntity) -> envelopePlanBucket(e, user.budgetModel, plan) == nullToText(bucketName) && isAutoCreatedCategoryEnvelope(e, chips))
-                .size
-        }
     }
 
     var envId = resolveEnvelopeId(userId, envelopeId, category)
@@ -1102,7 +960,6 @@ TransactionResult persistTransactionAt(String description, Double amount, Catego
     var entry = TransactionEntity("", description, amountCents, category, currency, userId, null, source, createdAt, envId)
     var txOut = transactionEntityToOutput(insertExpense(entry, userId, envId, amountCents))
     var envelopeCreated = !hadEnvelope && envId != null
-    var rebalanced = envelopeCreated && autoCountBefore > 0 && user != null && onboardingCompleted(user)
     // Aviso de limite pela caixinha que recebeu o gasto. A linha de controle e por categoria: com o gasto numa
     // caixinha de nome livre ela fica com planejado 0 e nao diz nada sobre a caixinha.
     var controlStatus: String? = textOrNull("")
@@ -1114,7 +971,7 @@ TransactionResult persistTransactionAt(String description, Double amount, Catego
             controlStatus = onboardingControlStatus(spentInBox, toCents(box.limitAmount))
         }
     }
-    return TransactionResult(txOut, envelopeCreated, rebalanced, bucketName, controlStatus)
+    return TransactionResult(txOut, envelopeCreated, bucketName, controlStatus)
 }
 
 // Mesmo caminho com valor em reais com centavos (tool persistTransaction do coach: "R$ 35,50").
