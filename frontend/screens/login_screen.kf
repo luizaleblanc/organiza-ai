@@ -532,6 +532,7 @@ submitLogin(Window w, Input emailField, Input passwordField) {
     LoginForm.busy = true
     mountScreen(w)
     try {
+        clearAllAccountState()
         login(LoginForm.email, LoginForm.password)
         val profile = me()
         loadThemePreference()
@@ -539,6 +540,7 @@ submitLogin(Window w, Input emailField, Input passwordField) {
         if (profile.onboardingCompleted()) {
             navigateTo(w, "dashboard")
         } else {
+            resetOnboardingState()
             navigateTo(w, "onb_salary")
         }
     } catch (String e) {

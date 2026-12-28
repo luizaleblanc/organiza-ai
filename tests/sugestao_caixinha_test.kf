@@ -1,0 +1,307 @@
+import apoio.Cliente
+
+// Regra C3: o gasto com valor exato é salvo na hora; a caixinha é sugerida e a pessoa decide.
+
+record Botao(String id, String label)
+record Sugestao(String type, String? documentId, List<Botao> options)
+record Fala(String reply, Sugestao? interaction)
+
+Fala falar(String token, String mensagem) {
+    return json.decode<Fala>(exigir(chamar("POST", "/api/chat/message", token, "{\"message\":\"" + mensagem + "\"}"), 200, "chat '" + mensagem + "'"))
+}
+
+// "id=texto" das opções; "sem pergunta" quando não há sugestão.
+String botoes(Fala fala) {
+    var cartao = fala.interaction()
+    if (cartao == null) {
+        return "sem pergunta"
+    }
+    return cartao.type() + ": " + cartao.options().map((b: Botao) -> b.id() + "=" + b.label()).join(", ")
+}
+
+// "centavos|caixinha|descrição" de cada gasto gravado.
+String lancado(String token) {
+    var potes = caixinhas(token)
+    var saida = ""
+    for (var t in transacoes(token)) {
+        var dele = potes.filter((c: Caixinha) -> c.id() == t.envelopeId())
+        var pote = "sem caixinha"
+        if (dele.size == 1) {
+            pote = dele.get(0).categoryName()
+        }
+        saida += centavos(t.value()) + "|" + pote + "|" + t.description() + "; "
+    }
+    return saida
+}
+
+String potes(String token) {
+    return caixinhas(token).map((c: Caixinha) -> c.categoryName() + "=" + centavos(c.currentSpent())).join(", ")
+}
+
+String cafeteria() {
+    return "BOX_SUGGESTION: opt_box_new=Criar caixinha Cafeteria, opt_box_category=Usar Alimentação"
+}
+
+test "C3: salva na hora, sem caixinha, e pergunta" {
+    var antes = Placar.falhou
+    var token = novaConta("sugestao")
+    var fala = falar(token, "gastei 30 reais em cafeteria")
+    conferir("S-01 salvo sem caixinha, com o assunto", "3000|sem caixinha|cafeteria; ", lancado(token))
+    conferir("S-02 nenhuma caixinha antes da resposta", "", potes(token))
+    conferir("S-03 opções", cafeteria(), botoes(fala))
+    var cartao = fala.interaction()
+    if (cartao != null) {
+        conferir("S-04 sem documento", "true", "" + (cartao.documentId() == null))
+    }
+    conferir("S-05 sem resposta, continua no Dashboard", "3000", "" + painel(token, time.todayIso().substring(0, 7)).confirmedTotalMinor())
+    fechar(antes)
+}
+
+test "C3: criar a caixinha do assunto" {
+    var antes = Placar.falhou
+    var token = novaConta("criar")
+    falar(token, "gastei 30 reais em cafeteria")
+    var fala = falar(token, "Criar caixinha Cafeteria")
+    conferir("S-06 gasto vai para a nova caixinha", "3000|Cafeteria|cafeteria; ", lancado(token))
+    conferir("S-07 caixinha com o valor", "Cafeteria=3000", potes(token))
+    conferir("S-08 sem nova pergunta", "sem pergunta", botoes(fala))
+    falar(token, "Criar caixinha Cafeteria")
+    conferir("S-09 responder de novo não duplica", "Cafeteria=3000", potes(token))
+    fala = falar(token, "gastei 10 em cafeteria")
+    conferir("S-10 mesmo assunto não pergunta", "sem pergunta", botoes(fala))
+    conferir("S-11 e soma na mesma", "Cafeteria=4000", potes(token))
+    fechar(antes)
+}
+
+test "C3: usar a caixinha da categoria e repetir a escolha" {
+    var antes = Placar.falhou
+    var token = novaConta("usar")
+    falar(token, "gastei 30 reais em cafeteria")
+    falar(token, "usar alimentacao")
+    conferir("S-12 resposta digitada, sem acento", "3000|Alimentação|cafeteria; ", lancado(token))
+    var fala = falar(token, "gastei 10 em cafeteria")
+    conferir("S-13 repete a escolha sem perguntar", "sem pergunta", botoes(fala))
+    conferir("S-14 soma em Alimentação", "Alimentação=4000", potes(token))
+    fechar(antes)
+}
+
+test "C3: quando não pergunta" {
+    var antes = Placar.falhou
+    var token = novaConta("citada")
+    var fala = falar(token, "gastei 20 na caixinha Pet")
+    conferir("S-15 caixinha citada", "sem pergunta", botoes(fala))
+    conferir("S-16 criada com o gasto", "Pet=2000", potes(token))
+
+    token = novaConta("existente")
+    exigir(chamar("POST", "/api/envelopes", token, "{\"categoryName\":\"Cafeteria\",\"limitAmount\":100.0}"), 200, "criar caixinha")
+    fala = falar(token, "gastei 30 reais em cafeteria")
+    conferir("S-17 caixinha com o nome do assunto", "sem pergunta", botoes(fala))
+    conferir("S-18 vai para ela", "Cafeteria=3000", potes(token))
+    var voz = exigir(chamar("POST", "/api/chat/message", token, "{\"message\":\"gastei 5 em cafeteria\",\"source\":\"VOICE\"}"), 200, "voz")
+    conferirContem("S-19 a origem voz é mantida", "Categorizei na caixinha Cafeteria", voz)
+    fechar(antes)
+}
+
+test "C3: assunto igual à categoria e categoria desconhecida" {
+    var antes = Placar.falhou
+    var token = novaConta("categoria")
+    var fala = falar(token, "gastei 20 no mercado")
+    conferir("S-20 só criar", "BOX_SUGGESTION: opt_box_new=Criar caixinha Mercado", botoes(fala))
+    falar(token, "Criar caixinha Mercado")
+    fala = falar(token, "gastei 5 no mercado")
+    conferir("S-21 caixinha da categoria existe: não pergunta", "sem pergunta", botoes(fala))
+    conferir("S-22 soma", "Mercado=2500", potes(token))
+
+    token = novaConta("outros")
+    fala = falar(token, "gastei 27 no petshop")
+    conferir("S-23 opções sem categoria", "BOX_SUGGESTION: opt_box_new=Criar caixinha Petshop, opt_box_category=Usar Outros", botoes(fala))
+    falar(token, "Usar Outros")
+    conferir("S-24 vai para Outros", "2700|Outros|petshop; ", lancado(token))
+
+    token = novaConta("semassunto")
+    fala = falar(token, "gastei 20 reais")
+    conferir("S-25 sem assunto: só Outros", "BOX_SUGGESTION: opt_box_category=Usar Outros", botoes(fala))
+    fechar(antes)
+}
+
+test "C3: dois gastos, valor aproximado e conta alheia" {
+    var antes = Placar.falhou
+    var token = novaConta("dois")
+    var fala = falar(token, "gastei 30 em cafeteria e 45 no uber")
+    conferir("S-26 pergunta o primeiro", cafeteria(), botoes(fala))
+    fala = falar(token, "Usar Alimentação")
+    conferir("S-27 depois o segundo", "BOX_SUGGESTION: opt_box_new=Criar caixinha Uber, opt_box_category=Usar Transporte", botoes(fala))
+    falar(token, "Usar Transporte")
+    conferir("S-28 cada um na sua", "3000|Alimentação|cafeteria; 4500|Transporte|uber; ", lancado(token))
+
+    token = novaConta("aproximado")
+    fala = falar(token, "gastei uns 30 em cafeteria")
+    conferir("S-29 aproximado não salva", "", lancado(token))
+    fala = falar(token, "27")
+    conferir("S-30 valor exato salva e pergunta", cafeteria(), botoes(fala))
+    conferir("S-31 salvo sem caixinha", "2700|sem caixinha|cafeteria; ", lancado(token))
+
+    var outra = novaConta("alheia")
+    falar(outra, "Criar caixinha Cafeteria")
+    falar(outra, "usar alimentação")
+    conferir("S-32 outra conta não mexe no meu gasto", "2700|sem caixinha|cafeteria; ", lancado(token))
+    fechar(antes)
+}
+
+String perguntaCafeteria() {
+    return "Onde eu coloco o gasto com \"cafeteria\"? Posso criar a caixinha Cafeteria ou usar Alimentação."
+}
+
+test "C3: as opções também vão no texto" {
+    var antes = Placar.falhou
+    var token = novaConta("texto")
+    var fala = falar(token, "gastei 30 reais em cafeteria")
+    conferirContem("S-33 duas opções no texto", perguntaCafeteria(), fala.reply())
+    var historico = exigir(chamar("GET", "/api/chat/messages", token, ""), 200, "histórico")
+    conferirContem("S-34 continua no texto ao recarregar", "Posso criar a caixinha Cafeteria ou usar Alimentação.", historico)
+    falar(token, "criar a caixinha Cafeteria")
+    conferir("S-35 resposta escrita como na pergunta", "3000|Cafeteria|cafeteria; ", lancado(token))
+
+    token = novaConta("so-criar")
+    fala = falar(token, "gastei 20 no mercado")
+    conferirContem("S-36 só criar", "Onde eu coloco o gasto com \"mercado\"? Posso criar a caixinha Mercado.", fala.reply())
+    conferir("S-37 não cita a opção que não existe", "false", "" + fala.reply().contains(" ou usar "))
+
+    token = novaConta("so-usar")
+    fala = falar(token, "gastei 20 reais")
+    conferirContem("S-38 só usar", "Onde eu coloco o gasto com \"outros\"? Posso usar Outros.", fala.reply())
+    conferir("S-39 não oferece criar", "false", "" + fala.reply().contains("criar a caixinha"))
+
+    token = novaConta("dois-texto")
+    fala = falar(token, "gastei 30 em cafeteria e 45 no uber")
+    conferirContem("S-40 pergunta o primeiro com as opções", perguntaCafeteria() + " Depois pergunto sobre \"uber\".", fala.reply())
+    fala = falar(token, "usar alimentação")
+    conferirContem("S-41 depois o segundo com as opções", "Onde eu coloco o gasto com \"uber\"? Posso criar a caixinha Uber ou usar Transporte.", fala.reply())
+    falar(token, "criar a caixinha Uber")
+    conferir("S-42 os dois no destino", "3000|Alimentação|cafeteria; 4500|Uber|uber; ", lancado(token))
+    fechar(antes)
+}
+
+record Pote(String id, String categoryName, String? bucket, Double limitAmount, Double spentThisMonth, String status)
+
+List<Pote> visao(String token) {
+    return json.decode<List<Pote>>(exigir(chamar("GET", "/api/envelopes/overview", token, ""), 200, "visão das caixinhas"))
+}
+
+// "limite|gasto|status" da caixinha, em centavos.
+String situacao(String token, String nome) {
+    for (var p in visao(token)) {
+        if (p.categoryName() == nome) {
+            return centavos(p.limitAmount()) + "|" + centavos(p.spentThisMonth()) + "|" + p.status()
+        }
+    }
+    return "sem caixinha " + nome
+}
+
+Pote? pote(String token, String nome) {
+    var achados = visao(token).filter((p: Pote) -> p.categoryName() == nome)
+    if (achados.isEmpty()) {
+        return null
+    }
+    return achados.get(0)
+}
+
+void editarLimite(String token, String nome, String limite) {
+    var alvo = pote(token, nome)
+    if (alvo != null) {
+        exigir(chamar("PUT", "/api/envelopes/" + alvo.id(), token, "{\"categoryName\":\"" + nome + "\",\"limitAmount\":" + limite + "}"), 200, "editar limite")
+    }
+}
+
+String avisos(String token) {
+    return exigir(chamar("GET", "/api/notifications", token, ""), 200, "avisos")
+}
+
+test "limite: caixinha de gasto avulso nasce sem limite" {
+    var antes = Placar.falhou
+    var token = novaConta("limite-nova")
+    falar(token, "gastei 30 reais em cafeteria")
+    falar(token, "Criar caixinha Cafeteria")
+    conferir("L-01 criada pela sugestão", "0|3000|EM_DIA", situacao(token, "Cafeteria"))
+
+    token = novaConta("limite-categoria")
+    falar(token, "gastei 30 reais em cafeteria")
+    falar(token, "Usar Alimentação")
+    conferir("L-02 da categoria", "0|3000|EM_DIA", situacao(token, "Alimentação"))
+
+    token = novaConta("limite-citada")
+    var fala = falar(token, "gastei 20 na caixinha Pet")
+    conferir("L-03 citada pelo nome", "0|2000|EM_DIA", situacao(token, "Pet"))
+    fala = falar(token, "gastei 5000 na caixinha Pet")
+    conferir("L-04 gasto alto continua sem status de alerta", "0|502000|EM_DIA", situacao(token, "Pet"))
+    conferir("L-05 sem frase de limite", "false", "" + (fala.reply().contains("limite planejado") || fala.reply().contains("80%")))
+    conferir("L-06 sem aviso nas notificações", "false", "" + (avisos(token).contains("ENVELOPE_")))
+    conferirContem("L-07 consulta diz que não há limite", "não tem limite definido", falar(token, "quanto gastei na caixinha Pet?").reply())
+
+    token = novaConta("limite-outros")
+    falar(token, "gastei 20 reais")
+    falar(token, "Usar Outros")
+    conferir("L-08 Outros", "0|2000|EM_DIA", situacao(token, "Outros"))
+
+    token = novaConta("limite-rota")
+    exigir(chamar("POST", "/api/transactions", token, "{\"description\":\"onibus\",\"amount\":15,\"category\":\"TRANSPORT\",\"currency\":\"BRL\"}"), 200, "transação")
+    conferir("L-09 lançamento pela rota de transações", "0|1500|EM_DIA", situacao(token, "Transporte"))
+    fechar(antes)
+}
+
+test "limite: o que a pessoa definiu não muda" {
+    var antes = Placar.falhou
+    var token = novaConta("limite-editado")
+    falar(token, "gastei 30 reais em cafeteria")
+    falar(token, "Criar caixinha Cafeteria")
+    editarLimite(token, "Cafeteria", "200.0")
+    falar(token, "gastei 10 na padaria")
+    falar(token, "Usar Alimentação")
+    var um = pote(token, "Cafeteria")
+    var outro = pote(token, "Alimentação")
+    if (um != null && outro != null) {
+        conferir("L-10 as duas no mesmo grupo", "" + um.bucket(), "" + outro.bucket())
+    }
+    conferir("L-11 limite editado fica", "20000|3000|EM_DIA", situacao(token, "Cafeteria"))
+    conferir("L-12 a outra nasce sem limite", "0|1000|EM_DIA", situacao(token, "Alimentação"))
+    var fala = falar(token, "gastei 140 em cafeteria")
+    conferir("L-13 alerta com limite", "20000|17000|ALERTA", situacao(token, "Cafeteria"))
+    conferirContem("L-14 frase de alerta", "já passou de 80% do limite", fala.reply())
+    fala = falar(token, "gastei 50 em cafeteria")
+    conferir("L-15 estourada com limite", "20000|22000|ESTOURADA", situacao(token, "Cafeteria"))
+    conferirContem("L-16 frase de estouro", "passou do limite", fala.reply())
+    exigir(chamar("POST", "/api/envelopes/from-chips", token, "{\"fixed\":[\"Aluguel\"],\"variable\":[]}"), 200, "chips")
+    conferir("L-17 chips depois não mexem no limite editado", "20000|22000|ESTOURADA", situacao(token, "Cafeteria"))
+    conferir("L-18 nem dão limite à caixinha sem limite", "0|1000|EM_DIA", situacao(token, "Alimentação"))
+    fechar(antes)
+}
+
+test "limite: editado pelo chat também não muda" {
+    var antes = Placar.falhou
+    var token = novaConta("limite-chat")
+    falar(token, "gastei 30 reais em cafeteria")
+    falar(token, "Criar caixinha Cafeteria")
+    falar(token, "muda o limite da caixinha Cafeteria para 200")
+    conferir("L-21 limite definido pelo chat", "20000|3000|EM_DIA", situacao(token, "Cafeteria"))
+    falar(token, "gastei 10 na padaria")
+    falar(token, "Usar Alimentação")
+    conferir("L-22 outra caixinha no grupo não mexe nele", "20000|3000|EM_DIA", situacao(token, "Cafeteria"))
+    falar(token, "gastei 5 na caixinha Pet")
+    exigir(chamar("POST", "/api/envelopes/from-chips", token, "{\"fixed\":[\"Aluguel\"],\"variable\":[]}"), 200, "chips")
+    conferir("L-23 nem os chips depois", "20000|3000|EM_DIA", situacao(token, "Cafeteria"))
+    fechar(antes)
+}
+
+test "limite: chips do onboarding continuam com limite" {
+    var antes = Placar.falhou
+    var token = novaConta("limite-chips")
+    exigir(chamar("POST", "/api/envelopes/from-chips", token, "{\"fixed\":[\"Aluguel\"],\"variable\":[\"Alimentação\"]}"), 200, "chips")
+    var lista = visao(token)
+    conferir("L-19 duas caixinhas", "2", "" + lista.size)
+    conferir("L-20 as duas com limite", "2", "" + lista.filter((p: Pote) -> p.limitAmount() > 0.0).size)
+    fechar(antes)
+}
+
+test "resumo" {
+    resumoFinal()
+}

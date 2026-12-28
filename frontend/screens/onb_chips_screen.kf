@@ -98,19 +98,21 @@ toggleVariableChip(Window w, String label) {
 submitChipsStep(Window w) {
     val fixed = parseChipCsv(OnboardingState.fixedChips)
     val variable = parseChipCsv(OnboardingState.variableChips)
-    if (fixed.isEmpty() && variable.isEmpty()) {
-        AppState.formError = "Escolha pelo menos um gasto."
-        mountScreen(w)
-        return
-    }
     spawn {
         sendOnboardingAndChips(w, fixed, variable)
     }
 }
 
+submitWithoutChips(Window w) {
+    AppState.formError = ""
+    spawn {
+        sendOnboardingAndChips(w, listOf(), listOf())
+    }
+}
+
 View onbChipsScreen(Window w) {
-    var title = onbTitle("Quais são seus gastos fixos e variáveis?", "chips-title")
-    var subtitle = onbSubtitle("A IA vai criar as caixinhas certas pra você automaticamente", "chips-subtitle")
+    var title = onbTitle("Quais caixinhas você quer começar usando?", "chips-title")
+    var subtitle = onbSubtitle("São só sugestões. Escolha o que fizer sentido agora ou continue sem caixinhas.", "chips-subtitle")
 
     var fixedButtons: List<View> = listOf()
     for (var label in allFixedChips()) {
@@ -142,15 +144,23 @@ View onbChipsScreen(Window w) {
         groupsBlock.bind(stack)
     }
 
-    var next = disabledButton("Salvando…", "btn-next")
-    if (!OnboardingState.submitting) {
-        next = primaryButton("Próximo", "btn-next", false, () -> submitChipsStep(w))
+    val hasSelection = !parseChipCsv(OnboardingState.fixedChips).isEmpty() || !parseChipCsv(OnboardingState.variableChips).isEmpty()
+    var ctaList: List<View> = listOf()
+    if (OnboardingState.submitting) {
+        ctaList.add(disabledButton("Salvando…", "btn-next"))
+    } else if (hasSelection) {
+        ctaList.add(primaryButton("Próximo", "btn-next", false, () -> submitChipsStep(w)))
+        ctaList.add(secondaryButton("Continuar sem caixinhas", "btn-skip-chips", false, () -> submitWithoutChips(w)))
+    } else {
+        ctaList.add(primaryButton("Continuar sem caixinhas", "btn-skip-chips", false, () -> submitWithoutChips(w)))
     }
+    var ctaCol = Column(ctaList)
+    ctaCol.setStyle(Style("display: flex; flex-direction: column; gap: 10; width: 100%"))
 
     var items = listOf(dotsBlock(3), titleBlock(title, subtitle), groupsBlock)
     if (AppState.formError != "") {
         items.add(errorBlock(AppState.formError))
     }
-    items.add(onbCtaBlock(next))
+    items.add(onbCtaBlock(ctaCol))
     return onbBody(items, onbColumn560Css())
 }

@@ -26,6 +26,8 @@ import core.envelopes_api
 // antes do envio, portanto a mesma requisição KOF valida tanto texto digitado
 // quanto fala (STT); a resposta tipada alimenta a leitura TTS no cliente.
 record ChatMessageRequest(String message)
+// Clique em ação de cartão: leva o documento do próprio cartão.
+record ChatActionRequest(String message, String documentId)
 record ChatInteractionOptionResponse(String id, String label, String action, String intent, String icon, Int badgeCount)
 record ChatFlowLineItemResponse(String label, String formattedAmount, Int count, String? note)
 record ChatInteractionSummaryResponse(String periodLabel, String totalInflowsText, Int inflowsCount, List<ChatFlowLineItemResponse> entradas, String totalOutflowsText, Int outflowsCount, List<ChatFlowLineItemResponse> saidas, String pendingText, Int pendingCount)
@@ -147,6 +149,39 @@ resetInteractionSelectionState() {
     ChatUi.interactionBusy = false
     ChatUi.interactionError = ""
     ChatUi.interactionInfo = ""
+}
+
+// Limpa todo o estado de chat da conta anterior (logout, troca de conta ou 401).
+resetChatUi() {
+    ChatUi.draft = ""
+    ChatUi.sending = false
+    ChatUi.activeRequests = 0
+    ChatUi.blocked = false
+    ChatUi.pending = ""
+    ChatUi.pendingQueue = ""
+    ChatUi.loadedFor = ""
+    ChatUi.loading = false
+    ChatUi.error = ""
+    ChatUi.interactionJson = ""
+    ChatUi.interactionDetailsOpen = false
+    ChatUi.reviewCategory = "FOOD"
+    ChatUi.itemCategories = ""
+    ChatUi.reviewPreview = false
+    ChatUi.registerPreview = false
+    ChatUi.newBoxOpen = false
+    ChatUi.confirmClear = false
+    ChatUi.expenseFilter = ""
+    ChatUi.newBoxName = ""
+    ChatUi.usageKnown = false
+    ChatUi.used = 0
+    ChatUi.limit = 0
+    ChatUi.voiceEnabled = false
+    ChatUi.pro = false
+    ChatUi.currentChatId = 1
+    ChatUi.totalChats = 1
+    ChatUi.archivedSession = ""
+    resetInteractionSelectionState()
+    ChatState.messages = ""
 }
 
 ensureSelectionInitialized(ChatInteractionResponse interaction) {
@@ -276,6 +311,7 @@ confirmReserveDeclarationAction(ChatInteractionResponse interaction) {
     if (rawProposal != null) {
         proposal = rawProposal.trim()
     }
+    val token = SessionState.token
     ChatUi.interactionBusy = true
     ChatUi.interactionError = ""
     try {
@@ -285,21 +321,27 @@ confirmReserveDeclarationAction(ChatInteractionResponse interaction) {
             ConfirmImportParamsRequest(chosen.get(0), "")
         ))
         val body = apiPost("/api/intents/dispatch", reqJson)
-        if (isApiError(body)) {
-            ChatUi.interactionError = json.decode<ChatApiError>(body).error()
-        } else {
-            val res = json.decode<IntentDispatchApiResponse>(body)
-            if (res.status() == "OK") {
-                chatAppend("ASSISTANT", chatEncode(res.message()))
-                cancelInteractiveTemplate()
+        if (SessionState.token == token) {
+            if (isApiError(body)) {
+                ChatUi.interactionError = json.decode<ChatApiError>(body).error()
             } else {
-                ChatUi.interactionError = res.message()
+                val res = json.decode<IntentDispatchApiResponse>(body)
+                if (res.status() == "OK") {
+                    chatAppend("ASSISTANT", chatEncode(res.message()))
+                    cancelInteractiveTemplate()
+                } else {
+                    ChatUi.interactionError = res.message()
+                }
             }
         }
     } catch (String e) {
-        ChatUi.interactionError = e
+        if (SessionState.token == token) {
+            ChatUi.interactionError = e
+        }
     }
-    ChatUi.interactionBusy = false
+    if (SessionState.token == token) {
+        ChatUi.interactionBusy = false
+    }
 }
 
 cancelInteractiveTemplate() {
@@ -341,6 +383,7 @@ confirmInvoiceRegistrationAction(ChatInteractionResponse interaction) {
         ChatUi.interactionError = "Informe o mês e o ano da fatura (ex.: 2026-11) antes de confirmar."
         return
     }
+    val token = SessionState.token
     val totalCents = sumSelectedCents(interaction.items())
     ChatUi.interactionBusy = true
     ChatUi.interactionError = ""
@@ -352,57 +395,63 @@ confirmInvoiceRegistrationAction(ChatInteractionResponse interaction) {
             ConfirmImportParamsRequest(joinComma(chosen), period)
         ))
         val body = apiPost("/api/intents/dispatch", reqJson)
-        if (isApiError(body)) {
-            ChatUi.interactionError = json.decode<ChatApiError>(body).error()
-        } else {
-            val res = json.decode<IntentDispatchApiResponse>(body)
-            if (res.status() == "NEEDS_PERIOD") {
-                ChatUi.interactionError = res.message()
-            } else if (res.status() == "ERROR" || res.status() == "UNAUTHORIZED") {
-                ChatUi.interactionError = res.message()
+        if (SessionState.token == token) {
+            if (isApiError(body)) {
+                ChatUi.interactionError = json.decode<ChatApiError>(body).error()
             } else {
-                chatAppend("ASSISTANT", chatEncode(res.message()))
-                var periodLabel = period
-                val pl = interaction.periodLabel()
-                if (pl != null) {
-                    val plTrim = pl.trim()
-                    if (plTrim != "") {
-                        periodLabel = plTrim
+                val res = json.decode<IntentDispatchApiResponse>(body)
+                if (res.status() == "NEEDS_PERIOD") {
+                    ChatUi.interactionError = res.message()
+                } else if (res.status() == "ERROR" || res.status() == "UNAUTHORIZED") {
+                    ChatUi.interactionError = res.message()
+                } else {
+                    chatAppend("ASSISTANT", chatEncode(res.message()))
+                    var periodLabel = period
+                    val pl = interaction.periodLabel()
+                    if (pl != null) {
+                        val plTrim = pl.trim()
+                        if (plTrim != "") {
+                            periodLabel = plTrim
+                        }
                     }
+                    val regSummary = ChatInteractionSummaryResponse(
+                        periodLabel,
+                        "R$ 0,00",
+                        0,
+                        listOf(),
+                        brlFromCents(totalCents),
+                        chosen.size,
+                        listOf(ChatFlowLineItemResponse("Despesas registradas", brlFromCents(totalCents), chosen.size, "Salvas nas suas caixinhas sem duplicidade")),
+                        "R$ 0,00",
+                        0
+                    )
+                    val regInteraction = ChatInteractionResponse(
+                        "INVOICE_REGISTERED",
+                        "O que você quer acompanhar agora?",
+                        docId,
+                        period,
+                        periodLabel,
+                        "Fatura registrada nas suas caixinhas!",
+                        "Com seus gastos confirmados no mês certo, suas caixinhas e o painel Gastos Calculados passam a refletir seu orçamento real.",
+                        regSummary,
+                        null,
+                        listOf(),
+                        listOf()
+                    )
+                    resetInteractionSelectionState()
+                    ChatUi.interactionDetailsOpen = false
+                    ChatUi.interactionJson = json.encode(regInteraction)
                 }
-                val regSummary = ChatInteractionSummaryResponse(
-                    periodLabel,
-                    "R$ 0,00",
-                    0,
-                    listOf(),
-                    brlFromCents(totalCents),
-                    chosen.size,
-                    listOf(ChatFlowLineItemResponse("Despesas registradas", brlFromCents(totalCents), chosen.size, "Salvas nas suas caixinhas sem duplicidade")),
-                    "R$ 0,00",
-                    0
-                )
-                val regInteraction = ChatInteractionResponse(
-                    "INVOICE_REGISTERED",
-                    "O que você quer acompanhar agora?",
-                    docId,
-                    period,
-                    periodLabel,
-                    "Fatura registrada nas suas caixinhas!",
-                    "Com seus gastos confirmados no mês certo, suas caixinhas e o painel Gastos Calculados passam a refletir seu orçamento real.",
-                    regSummary,
-                    null,
-                    listOf(),
-                    listOf()
-                )
-                resetInteractionSelectionState()
-                ChatUi.interactionDetailsOpen = false
-                ChatUi.interactionJson = json.encode(regInteraction)
             }
         }
     } catch (String e) {
-        ChatUi.interactionError = chatOfflineText()
+        if (SessionState.token == token) {
+            ChatUi.interactionError = chatOfflineText()
+        }
     }
-    ChatUi.interactionBusy = false
+    if (SessionState.token == token) {
+        ChatUi.interactionBusy = false
+    }
 }
 
 String itemCategory(String id) {
@@ -495,36 +544,45 @@ confirmReviewPerItemAction(ChatInteractionResponse interaction) {
             codes.add(c)
         }
     }
+    val token = SessionState.token
     ChatUi.interactionBusy = true
     ChatUi.interactionError = ""
+    var ok = true
     try {
         for (var code in codes) {
-            var ids: List<String> = listOf()
-            for (var id in chosen) {
-                if (itemCategory(id) == code) {
-                    ids.add(id)
+            if (ok && SessionState.token == token) {
+                var ids: List<String> = listOf()
+                for (var id in chosen) {
+                    if (itemCategory(id) == code) {
+                        ids.add(id)
+                    }
+                }
+                val envId = envelopeIdFromCode(code)
+                var payload = json.encode(ReclassifyTxRequest(ids, code))
+                if (envId != "") {
+                    payload = json.encode(ReclassifyTxToEnvelopeRequest(ids, "OTHER", envId))
+                }
+                val body = apiPost("/api/documents/" + docId + "/reclassify", payload)
+                if (SessionState.token == token && isApiError(body)) {
+                    ChatUi.interactionError = json.decode<ChatApiError>(body).error()
+                    ok = false
                 }
             }
-            val envId = envelopeIdFromCode(code)
-            var payload = json.encode(ReclassifyTxRequest(ids, code))
-            if (envId != "") {
-                payload = json.encode(ReclassifyTxToEnvelopeRequest(ids, "OTHER", envId))
-            }
-            val body = apiPost("/api/documents/" + docId + "/reclassify", payload)
-            if (isApiError(body)) {
-                ChatUi.interactionError = json.decode<ChatApiError>(body).error()
-                ChatUi.interactionBusy = false
-                return
-            }
         }
-        ChatUi.interactionBusy = false
-        ChatUi.reviewPreview = false
-        sendChatMessage("Organizar caixinhas")
-        return
     } catch (String e) {
-        ChatUi.interactionError = chatOfflineText()
+        ok = false
+        if (SessionState.token == token) {
+            ChatUi.interactionError = chatOfflineText()
+        }
+    }
+    if (SessionState.token != token) {
+        return
     }
     ChatUi.interactionBusy = false
+    if (ok) {
+        ChatUi.reviewPreview = false
+        sendChatAction("Organizar caixinhas", docId)
+    }
 }
 
 // "+ Criar caixinha": cria pela API existente (POST /api/envelopes, sem limite)
@@ -535,30 +593,39 @@ createBoxFromReview(ChatInteractionResponse interaction) {
         ChatUi.interactionError = msgEnvelopeName()
         return
     }
+    val token = SessionState.token
     ChatUi.interactionBusy = true
     try {
         createEnvelope(name, 0.0, "")
-        loadEnvelopes()
-        var newId = ""
-        for (var e in envelopeItems()) {
-            if (e.categoryName().toLowerCase() == name.toLowerCase()) {
-                newId = e.id()
-            }
+        if (SessionState.token == token) {
+            loadEnvelopes()
         }
-        if (newId != "") {
-            for (var id in collectSelectedIds(interaction.items())) {
-                if (itemCategory(id) == "") {
-                    setItemCategory(id, "ENV:" + newId)
+        if (SessionState.token == token) {
+            var newId = ""
+            for (var e in envelopeItems()) {
+                if (e.categoryName().toLowerCase() == name.toLowerCase()) {
+                    newId = e.id()
                 }
             }
+            if (newId != "") {
+                for (var id in collectSelectedIds(interaction.items())) {
+                    if (itemCategory(id) == "") {
+                        setItemCategory(id, "ENV:" + newId)
+                    }
+                }
+            }
+            ChatUi.newBoxOpen = false
+            ChatUi.newBoxName = ""
+            ChatUi.interactionError = ""
         }
-        ChatUi.newBoxOpen = false
-        ChatUi.newBoxName = ""
-        ChatUi.interactionError = ""
     } catch (String e) {
-        ChatUi.interactionError = e
+        if (SessionState.token == token) {
+            ChatUi.interactionError = e
+        }
     }
-    ChatUi.interactionBusy = false
+    if (SessionState.token == token) {
+        ChatUi.interactionBusy = false
+    }
 }
 
 // ASSIGN_CAIXINHAS: começa com a caixinha sugerida de cada gasto.
@@ -601,34 +668,44 @@ assignAndRegisterAction(ChatInteractionResponse interaction) {
             codes.add(c)
         }
     }
+    val token = SessionState.token
     ChatUi.interactionBusy = true
     ChatUi.interactionError = ""
+    var ok = true
     try {
         for (var code in codes) {
-            var ids: List<String> = listOf()
-            for (var it in interaction.items()) {
-                if (isAssignableItem(it) && itemCategory(it.id()) == code && code != it.categoryCode()) {
-                    ids.add(it.id())
+            if (ok && SessionState.token == token) {
+                var ids: List<String> = listOf()
+                for (var it in interaction.items()) {
+                    if (isAssignableItem(it) && itemCategory(it.id()) == code && code != it.categoryCode()) {
+                        ids.add(it.id())
+                    }
                 }
-            }
-            val envId = envelopeIdFromCode(code)
-            var payload = json.encode(ReclassifyTxRequest(ids, code))
-            if (envId != "") {
-                payload = json.encode(ReclassifyTxToEnvelopeRequest(ids, "OTHER", envId))
-            }
-            val body = apiPost("/api/documents/" + docId + "/reclassify", payload)
-            if (isApiError(body)) {
-                ChatUi.interactionError = json.decode<ChatApiError>(body).error()
-                ChatUi.interactionBusy = false
-                return
+                val envId = envelopeIdFromCode(code)
+                var payload = json.encode(ReclassifyTxRequest(ids, code))
+                if (envId != "") {
+                    payload = json.encode(ReclassifyTxToEnvelopeRequest(ids, "OTHER", envId))
+                }
+                val body = apiPost("/api/documents/" + docId + "/reclassify", payload)
+                if (SessionState.token == token && isApiError(body)) {
+                    ChatUi.interactionError = json.decode<ChatApiError>(body).error()
+                    ok = false
+                }
             }
         }
     } catch (String e) {
-        ChatUi.interactionError = chatOfflineText()
-        ChatUi.interactionBusy = false
+        ok = false
+        if (SessionState.token == token) {
+            ChatUi.interactionError = chatOfflineText()
+        }
+    }
+    if (SessionState.token != token) {
         return
     }
     ChatUi.interactionBusy = false
+    if (!ok) {
+        return
+    }
     var buf = ""
     for (var it in interaction.items()) {
         if (isAssignableItem(it)) {
@@ -657,22 +734,32 @@ reclassifySelectedItemsAction(ChatInteractionResponse interaction) {
         ChatUi.interactionError = "Não encontrei a referência deste documento."
         return
     }
+    val token = SessionState.token
     ChatUi.interactionBusy = true
     ChatUi.interactionError = ""
     ChatUi.interactionInfo = ""
+    var ok = false
     try {
         val body = apiPost("/api/documents/" + docId + "/reclassify", json.encode(ReclassifyTxRequest(chosen, ChatUi.reviewCategory)))
-        if (isApiError(body)) {
-            ChatUi.interactionError = json.decode<ChatApiError>(body).error()
-        } else {
-            ChatUi.interactionBusy = false
-            sendChatMessage("Organizar caixinhas")
-            return
+        if (SessionState.token == token) {
+            if (isApiError(body)) {
+                ChatUi.interactionError = json.decode<ChatApiError>(body).error()
+            } else {
+                ok = true
+            }
         }
     } catch (String e) {
-        ChatUi.interactionError = chatOfflineText()
+        if (SessionState.token == token) {
+            ChatUi.interactionError = chatOfflineText()
+        }
+    }
+    if (SessionState.token != token) {
+        return
     }
     ChatUi.interactionBusy = false
+    if (ok) {
+        sendChatAction("Organizar caixinhas", docId)
+    }
 }
 
 applyViewCategoriesAction(ChatInteractionResponse interaction) {
@@ -692,6 +779,7 @@ applyViewCategoriesAction(ChatInteractionResponse interaction) {
             period = pTrim
         }
     }
+    val token = SessionState.token
     val totalSelected = brlFromCents(sumSelectedCents(interaction.items()))
     ChatUi.interactionBusy = true
     ChatUi.interactionError = ""
@@ -702,24 +790,31 @@ applyViewCategoriesAction(ChatInteractionResponse interaction) {
             QueryCategoriesParamsRequest(period, joinComma(chosen))
         ))
         val body = apiPost("/api/intents/dispatch", reqJson)
-        if (isApiError(body)) {
-            ChatUi.interactionError = json.decode<ChatApiError>(body).error()
-        } else {
-            val res = json.decode<IntentDispatchApiResponse>(body)
-            if (res.status() == "ERROR" || res.status() == "UNAUTHORIZED") {
-                ChatUi.interactionError = res.message()
+        if (SessionState.token == token) {
+            if (isApiError(body)) {
+                ChatUi.interactionError = json.decode<ChatApiError>(body).error()
             } else {
-                ChatUi.interactionInfo = res.message() + " Na prévia da fatura selecionada: " + totalSelected + " em " + String.valueOf(chosen.size) + " categoria(s)."
+                val res = json.decode<IntentDispatchApiResponse>(body)
+                if (res.status() == "ERROR" || res.status() == "UNAUTHORIZED") {
+                    ChatUi.interactionError = res.message()
+                } else {
+                    ChatUi.interactionInfo = res.message() + " Na prévia da fatura selecionada: " + totalSelected + " em " + String.valueOf(chosen.size) + " categoria(s)."
+                }
             }
         }
     } catch (String e) {
-        ChatUi.interactionError = chatOfflineText()
+        if (SessionState.token == token) {
+            ChatUi.interactionError = chatOfflineText()
+        }
     }
-    ChatUi.interactionBusy = false
+    if (SessionState.token == token) {
+        ChatUi.interactionBusy = false
+    }
 }
 
 // Carrega contador + página 1 do histórico (uma vez por sessão/token).
 loadChat() {
+    val token = SessionState.token
     ChatUi.loading = true
     ChatUi.error = ""
     ChatUi.draft = ""
@@ -728,51 +823,72 @@ loadChat() {
     ChatUi.sending = false
     ChatUi.activeRequests = 0
     ChatUi.blocked = false
+    ChatUi.interactionJson = ""
+    ChatUi.interactionDetailsOpen = false
+    ChatUi.reviewCategory = "FOOD"
+    ChatUi.itemCategories = ""
+    ChatUi.reviewPreview = false
+    ChatUi.registerPreview = false
+    ChatUi.newBoxOpen = false
+    ChatUi.confirmClear = false
+    ChatUi.expenseFilter = ""
+    ChatUi.newBoxName = ""
+    ChatUi.currentChatId = 1
+    ChatUi.totalChats = 1
+    ChatUi.archivedSession = ""
     ChatUi.usageKnown = false
     ChatUi.used = 0
     ChatUi.limit = 0
     ChatUi.voiceEnabled = false
     ChatUi.pro = false
+    ChatState.messages = ""
     resetInteractionSelectionState()
     try {
         val tierBody = apiGet("/api/users/tier-status")
-        if (isApiError(tierBody)) {
-            ChatUi.error = chatHistoryErrorText()
-            ChatUi.loading = false
-            return
-        }
-        val tier = json.decode<ChatTierStatus>(tierBody)
-        ChatUi.used = tier.messagesUsed()
-        ChatUi.limit = tier.messagesLimit()
-        ChatUi.voiceEnabled = tier.voiceEnabled()
-        ChatUi.pro = tier.tier() == "PREMIUM"
-        ChatUi.usageKnown = true
-        ChatUi.blocked = !tier.canSendMessage()
-        val body = apiGet("/api/chat/messages?page=1&limit=50")
-        if (isApiError(body)) {
-            ChatUi.error = chatHistoryErrorText()
-        } else {
-            val page = json.decode<ChatHistoryPage>(body)
-            ChatState.messages = ""
-            for (var item in page.items()) {
-                chatAppend(item.role(), chatEncode(item.content()))
-            }
-            if (ChatState.messages != "" && ChatUi.interactionJson == "") {
-                val latestBody = apiGet("/api/documents/latest")
-                if (!isApiError(latestBody) && latestBody.contains("\"hasDocument\":true")) {
-                    val latest = json.decode<LatestDocSyncResponse>(latestBody)
-                    val latestStatus = latest.status()
-                    val latestInteraction = latest.interaction()
-                    if (latest.hasDocument() && latestStatus == "EM_REVISAO" && latestInteraction != null) {
-                        ChatUi.interactionJson = json.encode(latestInteraction)
+        if (SessionState.token == token) {
+            if (isApiError(tierBody)) {
+                ChatUi.error = chatHistoryErrorText()
+            } else {
+                val tier = json.decode<ChatTierStatus>(tierBody)
+                ChatUi.used = tier.messagesUsed()
+                ChatUi.limit = tier.messagesLimit()
+                ChatUi.voiceEnabled = tier.voiceEnabled()
+                ChatUi.pro = tier.tier() == "PREMIUM"
+                ChatUi.usageKnown = true
+                ChatUi.blocked = !tier.canSendMessage()
+                val body = apiGet("/api/chat/messages?page=1&limit=50")
+                if (SessionState.token == token) {
+                    if (isApiError(body)) {
+                        ChatUi.error = chatHistoryErrorText()
+                    } else {
+                        val page = json.decode<ChatHistoryPage>(body)
+                        ChatState.messages = ""
+                        for (var item in page.items()) {
+                            chatAppend(item.role(), chatEncode(item.content()))
+                        }
+                        if (ChatState.messages != "" && ChatUi.interactionJson == "") {
+                            val latestBody = apiGet("/api/documents/latest")
+                            if (SessionState.token == token && !isApiError(latestBody) && latestBody.contains("\"hasDocument\":true")) {
+                                val latest = json.decode<LatestDocSyncResponse>(latestBody)
+                                val latestStatus = latest.status()
+                                val latestInteraction = latest.interaction()
+                                if (latest.hasDocument() && latestStatus == "EM_REVISAO" && latestInteraction != null) {
+                                    ChatUi.interactionJson = json.encode(latestInteraction)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     } catch (String e) {
-        ChatUi.error = chatHistoryErrorText()
+        if (SessionState.token == token) {
+            ChatUi.error = chatHistoryErrorText()
+        }
     }
-    ChatUi.loading = false
+    if (SessionState.token == token) {
+        ChatUi.loading = false
+    }
 }
 
 // Frase do indicador de "pensando", conforme o que o usuário pediu.
@@ -793,11 +909,12 @@ String thinkingText(String text) {
         return "Preparando uma explicação..."
     }
     if (t.contains("revisar movimentações") || t.contains("revisar movimentacoes") || t.contains("ver meus gastos")
+        || t.contains("entender como gastei")
         || t.contains("conferir") || t.contains("validar") || t.contains("corrigir uma informação")
         || t.contains("corrigir uma informacao")) {
         return "Conferindo os valores..."
     }
-    if (t.contains("caixinha")) {
+    if (t.contains("caixinha") || t.contains("organizar meus gastos")) {
         return "Preparando suas caixinhas..."
     }
     return "Organizando seus gastos..."
@@ -816,50 +933,78 @@ holdThinkingWaves(Long startedAt) {
 // limite): bloqueia o envio. Outro {"error"}: mostra a mensagem do backend.
 // 503/rede: mensagem fixa. Nos erros o rascunho fica para tentar de novo.
 sendChatMessage(String text) {
+    sendChatAction(text, "")
+}
+
+String interactionDocumentId(ChatInteractionResponse interaction) {
+    val id = interaction.documentId()
+    if (id != null) {
+        return id.trim()
+    }
+    return ""
+}
+
+// documentId "" = texto digitado (o servidor escolhe o documento). Na falha de um
+// clique, o cartão continua na tela para tentar de novo; o texto não vira
+// rascunho, porque reenviado à mão perderia o documento.
+sendChatAction(String text, String documentId) {
+    val token = SessionState.token
     ChatUi.error = ""
     try {
         val startedAt = time.now()
-        val body = apiPost("/api/chat/message", json.encode(ChatMessageRequest(text)))
-        if (isApiError(body)) {
-            ChatUi.draft = text
-            val message = json.decode<ChatApiError>(body).error()
-            if (isChatLimitError(message)) {
-                ChatUi.blocked = true
-                if (ChatUi.limit <= 0) {
-                    ChatUi.limit = 30
+        var payload = json.encode(ChatMessageRequest(text))
+        if (documentId != "") {
+            payload = json.encode(ChatActionRequest(text, documentId))
+        }
+        val body = apiPost("/api/chat/message", payload)
+        if (SessionState.token == token) {
+            if (isApiError(body)) {
+                if (documentId == "") { ChatUi.draft = text }
+                val message = json.decode<ChatApiError>(body).error()
+                if (isChatLimitError(message)) {
+                    ChatUi.blocked = true
+                    if (ChatUi.limit <= 0) {
+                        ChatUi.limit = 30
+                    }
+                    ChatUi.used = ChatUi.limit
+                    ChatUi.usageKnown = true
+                    ChatUi.error = chatLimitText()
+                } else {
+                    ChatUi.error = message
                 }
-                ChatUi.used = ChatUi.limit
-                ChatUi.usageKnown = true
-                ChatUi.error = chatLimitText()
             } else {
-                ChatUi.error = message
-            }
-        } else {
-            val r = json.decode<ChatReplyResponse>(body)
-            if (r.interaction() != null) {
-                holdThinkingWaves(startedAt)
-            }
-            chatAppend("USER", chatEncode(text))
-            chatAppend("ASSISTANT", chatEncode(r.reply()))
-            ChatUi.interactionJson = ""
-            ChatUi.interactionDetailsOpen = false
-            resetInteractionSelectionState()
-            if (r.interaction() != null) {
-                ChatUi.interactionJson = json.encode(r.interaction())
-            }
-            ChatUi.used = r.messagesUsed()
-            ChatUi.limit = r.messagesLimit()
-            ChatUi.usageKnown = true
-            ChatUi.draft = ""
-            if (ChatUi.limit >= 0 && ChatUi.used >= ChatUi.limit) {
-                ChatUi.blocked = true
+                val r = json.decode<ChatReplyResponse>(body)
+                if (r.interaction() != null) {
+                    holdThinkingWaves(startedAt)
+                }
+                if (SessionState.token == token) {
+                    chatAppend("USER", chatEncode(text))
+                    chatAppend("ASSISTANT", chatEncode(r.reply()))
+                    ChatUi.interactionJson = ""
+                    ChatUi.interactionDetailsOpen = false
+                    resetInteractionSelectionState()
+                    if (r.interaction() != null) {
+                        ChatUi.interactionJson = json.encode(r.interaction())
+                    }
+                    ChatUi.used = r.messagesUsed()
+                    ChatUi.limit = r.messagesLimit()
+                    ChatUi.usageKnown = true
+                    ChatUi.draft = ""
+                    if (ChatUi.limit >= 0 && ChatUi.used >= ChatUi.limit) {
+                        ChatUi.blocked = true
+                    }
+                }
             }
         }
     } catch (String e) {
-        ChatUi.draft = text
-        ChatUi.error = chatOfflineText()
+        if (SessionState.token == token) {
+            if (documentId == "") { ChatUi.draft = text }
+            ChatUi.error = chatOfflineText()
+        }
     }
-    removePendingChatMessage(text)
+    if (SessionState.token == token) {
+        removePendingChatMessage(text)
+    }
 }
 
 // archive = true ("Novo chat"): a conversa atual vai para o histórico.
@@ -869,6 +1014,7 @@ clearChatHistory() {
 }
 
 clearChatHistoryWith(Bool archive) {
+    val token = SessionState.token
     ChatUi.error = ""
     if (!archive) {
         // nada vai para o histórico; sessões já arquivadas continuam como estão
@@ -884,21 +1030,25 @@ clearChatHistoryWith(Bool archive) {
     }
     try {
         val body = apiDelete("/api/chat/messages")
-        if (isApiError(body)) {
-            ChatUi.error = json.decode<ChatApiError>(body).error()
-            return
+        if (SessionState.token == token) {
+            if (isApiError(body)) {
+                ChatUi.error = json.decode<ChatApiError>(body).error()
+            } else {
+                ChatState.messages = ""
+                ChatUi.interactionJson = ""
+                ChatUi.interactionDetailsOpen = false
+                resetInteractionSelectionState()
+                ChatUi.draft = ""
+                ChatUi.pending = ""
+                ChatUi.pendingQueue = ""
+                ChatUi.activeRequests = 0
+                ChatUi.sending = false
+            }
         }
-        ChatState.messages = ""
-        ChatUi.interactionJson = ""
-        ChatUi.interactionDetailsOpen = false
-        resetInteractionSelectionState()
-        ChatUi.draft = ""
-        ChatUi.pending = ""
-        ChatUi.pendingQueue = ""
-        ChatUi.activeRequests = 0
-        ChatUi.sending = false
     } catch (String e) {
-        ChatUi.error = chatOfflineText()
+        if (SessionState.token == token) {
+            ChatUi.error = chatOfflineText()
+        }
     }
 }
 

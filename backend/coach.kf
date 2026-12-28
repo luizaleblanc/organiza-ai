@@ -523,10 +523,19 @@ String buildGroundedDocumentReply(String userId, UserEntity? user, FinancialDocu
     var pixPfEvidence = ""
     var pjInflowDetails = ""
 
+    // Fatura de cartao que so fechou sem o pagamento da fatura anterior: esse pagamento nao e saida deste documento.
+    var paymentOutsideTotal = hasBillPaymentOutsideTotalText(docRow.warningsText)
+    // Estorno que anula compra desta mesma fatura: a compra conta pelo valor liquido e o estorno nao e entrada.
+    var refundNet = refundNetting(buildImportReviewFromRows(docRow, txRows).transactions())
     for (var r in txRows) {
         var rLower = r.descriptionRaw.toLowerCase()
         var evRef = "(doc " + docRow.filename + ", pág. " + String.valueOf(r.pageNum) + ", reg. " + String.valueOf(r.rowNum) + ")"
-        if (r.kind == "INCOME" || r.direction == "CREDIT") {
+        var netMinor = r.amountMinor - refundOffsetOf(refundNet, r.itemKey)
+        if (isExcludedBillPayment(r.kind, r.categoryRule, paymentOutsideTotal)) {
+            // fora das saidas e dos totais mostrados ao usuario
+        } else if (refundNet.matchedRefundIds().contains(r.itemKey) || (netMinor <= 0 && netMinor != r.amountMinor)) {
+            // estorno ja descontado, ou compra totalmente estornada
+        } else if (r.kind == "INCOME" || r.direction == "CREDIT") {
             if (r.categoryRule == "INCOME_PJ_NEEDS_REVIEW") {
                 pjInflowMinor = pjInflowMinor + r.amountMinor
                 var pjEntry = r.txDate + ": " + formatBrl(r.amountMinor) + " em " + r.descriptionNormalized + " " + evRef
@@ -540,28 +549,28 @@ String buildGroundedDocumentReply(String userId, UserEntity? user, FinancialDocu
             }
         } else {
             outflowCount = outflowCount + 1
-            outflowTotalMinor = outflowTotalMinor + r.amountMinor
+            outflowTotalMinor = outflowTotalMinor + netMinor
             if (r.kind == "PAYMENT") {
-                paymentMinor = paymentMinor + r.amountMinor
+                paymentMinor = paymentMinor + netMinor
                 if (paymentEvidence == "") {
                     paymentEvidence = evRef
                 }
             } else if (r.kind == "CARD_EXIT" || rLower.contains("pix crédito") || rLower.contains("pix credito")) {
-                cardExitMinor = cardExitMinor + r.amountMinor
+                cardExitMinor = cardExitMinor + netMinor
             } else if (r.kind == "PIX_OUT" || rLower.contains("pix enviado") || rLower.contains("envio de pix")) {
-                pixOutMinor = pixOutMinor + r.amountMinor
+                pixOutMinor = pixOutMinor + netMinor
             }
 
             if (r.categoryRule == "PIX_PF_NEEDS_REVIEW") {
-                pixPfMinor = pixPfMinor + r.amountMinor
+                pixPfMinor = pixPfMinor + netMinor
                 if (pixPfEvidence == "") {
                     pixPfEvidence = evRef
                 }
             } else if (r.reviewStatus == "CONFIRMED") {
-                confirmedMerchantMinor = confirmedMerchantMinor + r.amountMinor
+                confirmedMerchantMinor = confirmedMerchantMinor + netMinor
                 confirmedMerchantCount = confirmedMerchantCount + 1
                 if (merchantCount < 3) {
-                    var mItem = formatBrl(r.amountMinor) + " em " + r.descriptionNormalized + " " + evRef
+                    var mItem = formatBrl(netMinor) + " em " + r.descriptionNormalized + " " + evRef
                     if (merchantExamples == "") {
                         merchantExamples = mItem
                     } else {
@@ -571,7 +580,7 @@ String buildGroundedDocumentReply(String userId, UserEntity? user, FinancialDocu
                 }
             }
             if (sampleCount < 4) {
-                sampleLines = sampleLines + "- " + r.descriptionNormalized + ": " + formatBrl(r.amountMinor) + " " + evRef + "\n"
+                sampleLines = sampleLines + "- " + r.descriptionNormalized + ": " + formatBrl(netMinor) + " " + evRef + "\n"
                 sampleCount = sampleCount + 1
             }
         }
@@ -648,42 +657,152 @@ String coachReplyOffline(String userId, String rawMsg, String monthStart) {
     return coachReplyOfflineWithSource(userId, rawMsg, monthStart, Source.MANUAL)
 }
 
+// Caixinha citada na frase: nome inteiro ("Pet" nao vale para "petiscos"), sem diferenciar acento, e o
+// nome mais longo ganha ("Casa da praia" antes de "Casa").
 EnvelopeEntity? findMentionedEnvelopeInPart(String userId, String lowerPart) {
-    var envs = findEnvelopesByUserId(userId)
-    for (var env in envs) {
-        var disp = envelopeDisplayName(env).trim().toLowerCase()
-        var code = env.categoryName.trim().toLowerCase()
-        if (disp.length() >= 3 && lowerPart.contains(disp)) {
-            return env
-        }
-        if (code.length() >= 3 && lowerPart.contains(code)) {
-            return env
+    var text = envelopeNameKey(lowerPart)
+    var matches = findEnvelopesByUserId(userId).filter((e: EnvelopeEntity) -> mentionedNameLength(e, text) > 0)
+    if (matches.isEmpty()) {
+        return null
+    }
+    var best = matches.get(0)
+    for (var env in matches) {
+        if (mentionedNameLength(env, text) > mentionedNameLength(best, text)) {
+            best = env
         }
     }
-    return null
+    return best
 }
 
+Int mentionedNameLength(EnvelopeEntity env, String textKey) {
+    for (var name in listOf(envelopeNameKey(envelopeDisplayName(env)), envelopeNameKey(env.categoryName))) {
+        if (name.length() >= 3 && hasWholeWord(textKey, name)) {
+            return name.length()
+        }
+    }
+    return 0
+}
+
+// Tira da frase os numeros que nao sao dinheiro: data ("dia 10-12", "10/12", "em 10-12", "10 de dezembro"),
+// parcela ("3x", "em 3 vezes", "parcela 3/10") e hora ("14h", "das 10 às 12"). Numero seguido de "reais"
+// nunca sai. "30-40" sem "dia" nem "em" antes continua na frase: e faixa de valor.
+String withoutDatesAndInstallments(String text) {
+    var edge = "(?![0-9]|[.,:/-][0-9]| ?(reais|real|conto|contos|pila)([^a-z]|$))"
+    var day = "(0?[1-9]|[12][0-9]|3[01])"
+    var month = "(0?[1-9]|1[0-2])"
+    var year = "(20)?[0-9]{2}"
+    var monthName = "(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
+    var until = " ?(-|a|até|ate|ou) ?"
+    var t = " " + text.replaceAll("\\s+", " ").trim() + " "
+    // "30 reais e 50 centavos" e um valor so: 30,50
+    t = t.replaceAll("(?iu)([0-9]) ?(reais|real|conto|contos) e ([0-9]{2}) centavos", "$1,$3 reais")
+    // Datas
+    t = t.replaceAll("(?iu) (entre |de |dias? |do dia |no dia |nos dias )+" + day + "( ?(-|a|até|ate|ou|e) ?(o )?(dia )?" + day + ")? de " + monthName + "( de [0-9]{4})?", " ")
+    t = t.replaceAll("(?iu) ((em|no|a|até|ate) )?" + day + " de " + monthName + "( de [0-9]{4})?", " ")
+    t = t.replaceAll("(?iu) ((entre|de|em|os|nos|dos) )*dias " + day + "( ?(-|a|até|ate|ou|e) ?" + day + ")?" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|o|no|do|de|desde|até|ate) )*dia " + day + "[-./]" + month + "([-./]" + year + ")?" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|o|no|do|de|desde|até|ate) )*dia " + day + "(" + until + "(dia )?" + day + ")?" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|no|de|do|desde) )?[0-9]{4}-[0-9]{2}-[0-9]{2}" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|no|de|do|desde) )?" + day + "-" + month + "-" + year + edge, " ")
+    t = t.replaceAll("(?iu) em " + day + "-" + month + edge, " ")
+    // Parcelas (antes da data com barra, para "parcela 3/10" sair inteira)
+    t = t.replaceAll("(?iu) ((na|da|a) )?parcela [0-9]{1,2}( ?(/|-|de) ?[0-9]{1,2})?" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|de|por) )?(até |ate )?[0-9]{1,2} ?(x|vezes|parcelas|prestações|prestacoes)(?![a-z0-9])", " ")
+    t = t.replaceAll("(?iu) ((em|no|de|do|desde|até|ate) )?[0-9]{1,2}/[0-9]{1,2}(/" + year + ")?" + edge, " ")
+    // Horas
+    var hour = "([01]?[0-9]|2[0-4])"
+    t = t.replaceAll("(?iu) (por volta )?(das|de|entre) (as |às )?" + hour + "h? ?(-|às|as|a|até|ate|e) ?(as |às )?" + hour + "(h|:[0-9]{2}|h[0-9]{2}| horas?)(?![a-z0-9])", " ")
+    t = t.replaceAll("(?iu) (das )?" + hour + "-" + hour + " ?(h|horas)(?![a-z0-9])", " ")
+    t = t.replaceAll("(?iu) ((por volta|às|as|das|de|até|ate) )*" + hour + "(h|:[0-9]{2}|h[0-9]{2}| horas?)(?![a-z0-9])", " ")
+    t = t.replaceAll("(?iu) das [0-9]{1,2} (às|as) [0-9]{1,2}" + edge, " ")
+    t = t.replaceAll("(?iu) às [0-9]{1,2}" + edge, " ")
+    return t.replaceAll("\\s+", " ").trim()
+}
+
+// "uns 30 ou 40", "quase 50", "acho que foi 30": a pessoa nao sabe o valor. Quem registra gasto pergunta
+// antes de salvar, porque parseChatAmountPart ficaria com o ultimo numero da frase.
+// Data, parcela e hora saem antes da conferencia: "gastei 45 no uber dia 10-12" tem valor exato.
+Bool isUncertainAmount(String message) {
+    var t = " " + withoutDatesAndInstallments(message).toLowerCase().replace("ã", "a").replace("á", "a").replace("í", "i").replace("é", "e").replaceAll("\\s+", " ").trim() + " "
+    var num = "(r\\$ ?)?([0-9][0-9.,]*|dez|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quinhentos|mil)"
+    var money = "( reais| conto| contos| pila)?"
+    // Faixa: "30 ou 40", "30 a 40", "entre 30 e 40", "30-40"
+    if (t.matches(".* " + num + money + " (ou|a|ate) (uns |umas )?" + num + "[ ,.!].*") || t.matches(".* entre " + num + money + " e " + num + "[ ,.!].*") || t.matches(".* (r\\$ ?)?[0-9]+ ?[-~] ?[0-9]+[ ,.!].*")) {
+        return true
+    }
+    // "uns 30 no uber" sim; "uns 3 paes por 12" nao (ali o numero e quantidade).
+    if (t.matches(".* (uns|umas) " + num + "[,.!]?( (reais|real|conto|contos|pila|no|na|nos|nas|num|numa|em|de|com|e|pra|pro|para|pelo|pela|hoje|ontem) .*| )")) {
+        return true
+    }
+    if (t.matches(".* (quase|cerca de|perto de|por volta de|em torno de|na faixa de|mais de|menos de|pelo menos|no maximo|tipo) (uns |umas )?" + num + "[ ,.!].*")) {
+        return true
+    }
+    if (t.matches(".* nao (me )?(lembro|sei)( mais)?( (se|quanto|bem|direito|exatamente|ao certo|o valor) .*|[,.!]* )")) {
+        return true
+    }
+    for (var hint in listOf(" acho que ", " talvez ", " sei la", " mais ou menos", " aproximad", " e pouco", " e tantos", " por ai ", " ou mais ", " ou menos ")) {
+        if (t.contains(hint)) {
+            return true
+        }
+    }
+    return false
+}
+
+Bool isCurrencyWord(String word) {
+    return word.startsWith("reais") || word == "real" || word.startsWith("conto") || word.startsWith("pila")
+}
+
+// Valor do gasto. Numero com moeda ("R$ 45", "45 reais") ou logo depois do verbo ganha; senao, vale o ultimo.
 Double parseChatAmountPart(String part) {
-    var words = part.trim().split(" ")
+    var text = withoutDatesAndInstallments(part.toLowerCase())
+    // "gastei 45 no 99": aqui 99 e o aplicativo, nao o valor.
+    var withoutApp = (" " + text + " ").replaceAll(" (no|na|do|com|pelo|pela|uber|app|aplicativo|taxi|táxi) 99(?![0-9]|[.,][0-9]| ?(reais|real|conto|contos|pila))", " ")
+    if (withoutApp.matches(".*[0-9].*")) {
+        text = withoutApp.trim()
+    }
+    var words = text.split(" ")
     var amt = 0.0
-    for (var w in words) {
+    var amtHasCurrency = false
+    for (var i = 0; i < words.length; i++) {
+        var w = words[i]
+        var hasCurrency = w.contains("$") || w.contains("reais")
+        if (i > 0 && words[i - 1].endsWith("$")) {
+            hasCurrency = true
+        }
+        if (i + 1 < words.length && isCurrencyWord(words[i + 1])) {
+            hasCurrency = true
+        }
+        // "gastei 80 em 2 camisas": o valor vem logo depois do verbo, o 2 e quantidade.
+        if (i > 0 && i + 1 < words.length && listOf("gastei", "paguei", "custou").contains(words[i - 1]) && listOf("em", "no", "na", "nos", "nas", "num", "numa", "com").contains(words[i + 1])) {
+            hasCurrency = true
+        }
         var clean = w.replace("r$", "").replace("$", "").replace("reais", "").trim()
         while (clean.endsWith(",") || clean.endsWith(".") || clean.endsWith("!") || clean.endsWith("?") || clean.endsWith(";")) {
             clean = clean.substring(0, clean.length() - 1)
         }
         if (clean.contains(",")) {
             clean = clean.replace(".", "").replace(",", ".")
+        } else if (clean.matches("[0-9]{1,3}(\\.[0-9]{3})+")) {
+            // "1.500" e mil e quinhentos, nao um e cinquenta
+            clean = clean.replace(".", "")
         }
         if (clean.length() > 0 && strings.isNumeric(clean.replace(".", ""))) {
             try {
                 var parsed = clean.toDouble()
-                if (parsed > 0.0) {
+                if (parsed > 0.0 && (hasCurrency || !amtHasCurrency)) {
                     amt = parsed
+                    amtHasCurrency = hasCurrency
                 }
             } catch (Exception e) {}
         }
     }
     return amt
+}
+
+// 99 como aplicativo de transporte ("no 99", "99 pop"), nao como preco ("19,99", "99 reais").
+Bool mentions99App(String lower) {
+    var t = " " + lower + " "
+    return t.matches(".*[^0-9.,]99 ?(pop|taxi|táxi|moto|app)[^a-z].*") || t.matches(".* (no|do|com|pelo|pela|uber|app|aplicativo) 99(?![0-9]|[.,][0-9]| ?(reais|real|conto|contos|pila)).*") || t.trim() == "99"
 }
 
 Category classifyChatExpenseCategory(String part) {
@@ -696,7 +815,7 @@ Category classifyChatExpenseCategory(String part) {
     if (part.contains("farmacia") || part.contains("farmácia") || part.contains("drogaria") || part.contains("remedio") || part.contains("remédio") || part.contains("medicamento")) {
         return Category.PHARMA
     }
-    if (part.contains("uber") || part.contains("99") || part.contains("taxi") || part.contains("táxi") || part.contains("transporte") || part.contains("onibus") || part.contains("ônibus") || part.contains("metro") || part.contains("metrô") || part.contains("passagem") || part.contains("trem")) {
+    if (part.contains("uber") || mentions99App(part) || part.contains("taxi") || part.contains("táxi") || part.contains("transporte") || part.contains("onibus") || part.contains("ônibus") || part.contains("metro") || part.contains("metrô") || part.contains("passagem") || part.contains("trem")) {
         return Category.TRANSPORT
     }
     if (part.contains("gasolina") || part.contains("combustivel") || part.contains("combustível") || part.contains("etanol") || part.contains("diesel") || part.contains("posto") || part.contains("estacionamento") || part.contains("pedagio") || part.contains("pedágio") || part.contains("oficina") || part.contains("ipva")) {
@@ -751,7 +870,7 @@ String extractCustomExpenseTopic(String rawPart) {
             cl = cl.substring(1).trim()
         }
         var wl = cl.toLowerCase()
-        var isMoneyToken = wl == "r$" || wl == "$" || wl == "reais" || wl == "real" || wl == "conto" || wl == "contos" || wl == "pila" || wl == "hoje" || wl == "ontem" || wl == "agora"
+        var isMoneyToken = wl == "r$" || wl == "$" || wl == "reais" || wl == "real" || wl == "conto" || wl == "contos" || wl == "pila" || wl == "hoje" || wl == "ontem" || wl == "anteontem" || wl == "agora"
         var numCheck = wl.replace("r$", "").replace("$", "").replace(".", "").replace(",", "")
         if (numCheck.length() > 0 && strings.isNumeric(numCheck)) {
             isMoneyToken = true
@@ -790,7 +909,479 @@ Bool isAmbiguousBillPaymentOrPersonalPix(String userId, String lower) {
     return false
 }
 
+// Datas ditas na frase, ja em "AAAA-MM-DD" e sem repetir. unusable = ha data que nao existe, com ano no
+// futuro ou um intervalo de dias: quem registra pergunta em vez de escolher.
+record SpokenDates(List<String> days, Bool unusable)
+
+// Troca cada data da frase por uma marca "~Ddia/mes/ano~" ("~R~" = intervalo de dias). Parcela sai antes.
+String markSpokenDates(String text) {
+    var t = " " + text.toLowerCase().replace("~", " ").replaceAll("\\s+", " ").trim() + " "
+    t = t.replaceAll("(?iu)(parcela|prestação|prestacao) [0-9]{1,2}( ?(/|-|de) ?[0-9]{1,2})?", " ")
+    t = t.replaceAll("(?iu)[0-9]{1,2} ?(x|vezes|parcelas|prestações|prestacoes)(?![a-z0-9])", " ")
+    t = t.replaceAll("(?<![0-9])24/7(?![0-9/])", " ")
+    var notMoney = "(?![0-9]|[.,:/-][0-9]| ?(reais|real|conto|contos|pila)([^a-z]|$))"
+    t = t.replaceAll("(?iu)(?<![a-z])(entre os dias|entre o dia|dias) [0-9]{1,2} ?(-|a|até|ate|ou|e) ?(o )?(dia )?[0-9]{1,2}" + notMoney, " ~R~ ")
+    t = t.replaceAll("(?iu)(?<![a-z])dia [0-9]{1,2} (a|até|ate|ou|ao) (o )?(dia )?[0-9]{1,2}" + notMoney, " ~R~ ")
+    var months = listOf("janeiro", "fevereiro", "mar[cç]o", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+    for (var i = 0; i < months.size; i++) {
+        t = t.replaceAll("(?iu)(?<![0-9])([0-9]{1,2}) de " + months.get(i) + "( de ([0-9]{4}))?(?![a-z])", " ~D$1/" + (i + 1) + "/$3~ ")
+    }
+    t = t.replaceAll("(?<![0-9])([0-9]{4})-([0-9]{2})-([0-9]{2})(?![0-9])", " ~D$3/$2/$1~ ")
+    t = t.replaceAll("(?<![0-9/.~D-])([0-9]{1,2})[/-]([0-9]{1,2})[/-]([0-9]{4})(?![0-9])", " ~D$1/$2/$3~ ")
+    t = t.replaceAll("(?<![0-9/.~D-])([0-9]{1,2})/([0-9]{1,2})/([0-9]{2})(?![0-9])", " ~D$1/$2/$3~ ")
+    t = t.replaceAll("(?iu)(?<![a-z])dia ([0-9]{1,2})[-./]([0-9]{1,2})([-./]((20)?[0-9]{2}))?(?![0-9])", " ~D$1/$2/$4~ ")
+    t = t.replaceAll("(?iu)(?<![a-z])(em|no) ([0-9]{1,2})-(0?[1-9]|1[0-2])" + notMoney, " ~D$2/$3/~ ")
+    t = t.replaceAll("(?iu)(?<![a-z])(em|no) ([0-9]{1,2})/([0-9]{1,2})" + notMoney, " ~D$2/$3/~ ")
+    // Sem "dia" nem "em" o mes precisa de dois digitos: "1/2 pizza" nao e data.
+    t = t.replaceAll("(?<![0-9/.,~D-])([0-9]{1,2})/([0-9]{2})(?![0-9/]| ?(kg|g|ml|l|litro|litros)([^a-z]|$))", " ~D$1/$2/~ ")
+    t = t.replaceAll("(?iu)(?<![a-z])dia ([0-9]{1,2})" + notMoney, " ~D$1//~ ")
+    t = t.replaceAll("(?iu)(?<![a-z])anteontem(?![a-z])", " ~Da~ ")
+    t = t.replaceAll("(?iu)(?<![a-z])ontem(?![a-z])", " ~Do~ ")
+    // "hoje" tambem e data dita: "20 no mercado hoje e 45 no uber ontem" sao dois dias.
+    t = t.replaceAll("(?iu)(?<![a-z])hoje(?![a-z])", " ~Dh~ ")
+    return t
+}
+
+// Data "AAAA-MM-DD"; "" quando o dia nao existe no calendario.
+String isoDay(Int year, Int month, Int day) {
+    if (month < 1 || month > 12 || day < 1 || day > time.daysInMonth(year, month)) {
+        return ""
+    }
+    var mm = "" + month
+    if (month < 10) {
+        mm = "0" + month
+    }
+    var dd = "" + day
+    if (day < 10) {
+        dd = "0" + day
+    }
+    return "" + year + "-" + mm + "-" + dd
+}
+
+// Sem ano: a ocorrencia mais recente ate hoje. Com ano: nao pode estar no futuro. "" = nao da para usar.
+String resolveSpokenDate(String spec, String today) {
+    if (spec == "h") {
+        return today
+    }
+    if (spec == "o") {
+        return time.addDays(today, -1)
+    }
+    if (spec == "a") {
+        return time.addDays(today, -2)
+    }
+    var parts = spec.split("/")
+    var year = today.substring(0, 4).toInt()
+    var day = parts[0].toInt()
+    if (parts.length == 1) {
+        var month = today.substring(5, 7).toInt()
+        if (day > today.substring(8, 10).toInt()) {
+            month = month - 1
+            if (month == 0) {
+                month = 12
+                year = year - 1
+            }
+        }
+        return isoDay(year, month, day)
+    }
+    var month = parts[1].toInt()
+    if (parts.length > 2) {
+        year = parts[2].toInt()
+        if (year < 100) {
+            year = year + 2000
+        }
+    }
+    var iso = isoDay(year, month, day)
+    if (iso == "" || time.diffDays(today, iso) <= 0) {
+        return iso
+    }
+    if (parts.length > 2) {
+        return ""
+    }
+    return isoDay(year - 1, month, day)
+}
+
+SpokenDates spokenDates(String text) {
+    var today = localTodayIso()
+    var days: List<String> = listOf()
+    var unusable = false
+    for (var piece in markSpokenDates(text).split("~")) {
+        if (piece == "R") {
+            unusable = true
+        } else if (piece.startsWith("D")) {
+            var iso = resolveSpokenDate(piece.substring(1), today)
+            if (iso == "") {
+                unusable = true
+            } else if (!days.contains(iso)) {
+                days.add(iso)
+            }
+        }
+    }
+    return SpokenDates(days, unusable)
+}
+
+String askSpentDateReply() {
+    return "Não consegui usar a data que você disse, então não salvei nada. Qual foi a data certa? Mande o gasto de novo com ela, por exemplo: gastei R$ 45,00 no uber dia 10/01."
+}
+
+// "3x de 50", "3 vezes de 50": o valor e de UMA parcela. Devolve esse valor, ou 0 se a frase nao e assim.
+Double installmentValue(String text) {
+    var words = text.toLowerCase().replaceAll("\\s+", " ").replace(" uns ", " ").trim().split(" ")
+    for (var i = 0; i < words.length; i++) {
+        var count = ""
+        var next = i + 1
+        if (words[i].matches("[0-9]{1,2}x")) {
+            count = words[i].substring(0, words[i].length() - 1)
+        } else if (words[i].matches("[0-9]{1,2}") && i + 1 < words.length && listOf("x", "vezes", "parcelas", "prestações", "prestacoes").contains(words[i + 1])) {
+            count = words[i]
+            next = i + 2
+        }
+        if (count != "" && count.toInt() >= 2 && next + 1 < words.length && words[next] == "de") {
+            var at = next + 1
+            if (words[at] == "r$" && at + 1 < words.length) {
+                at = at + 1
+            }
+            return parseChatAmountPart("r$ " + words[at])
+        }
+    }
+    return 0.0
+}
+
+// Reescreve a mensagem do valor aproximado com o valor exato no lugar, mantendo o resto da frase: assim a
+// caixinha e o assunto passam pela mesma regra do registro direto.
+String withExactAmount(String message, String amountText) {
+    var t = " " + withoutDatesAndInstallments(message) + " "
+    var hasRange = t.toLowerCase().contains(" entre ")
+    t = t.replaceAll("(?iu)(?<![a-zà-ú])(n[aã]o (me )?(lembro|sei)( mais)?( (se|quanto|bem|direito|exatamente|ao certo|o valor))*( (foi|foram|deu))?|acho que( foi| foram| deu)?|talvez( foi)?|sei l[aá]|mais ou menos|aproximadamente|aproximado|quase|cerca de|perto de|por volta de|em torno de|na faixa de|mais de|menos de|pelo menos|no m[aá]ximo|tipo|e pouco|e tantos|por a[ií]|ou mais|ou menos|uns|umas|entre)(?![a-zà-ú])", " ")
+    var num = "(?:[0-9][0-9.,]*|dez|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quinhentos|mil)"
+    var link = "(?:ou|a|até|ate)"
+    if (hasRange) {
+        link = "(?:ou|a|até|ate|e)"
+    }
+    t = t.replaceAll("(?iu)(?<![a-z0-9])(" + num + ")(?: reais| conto| contos| pila)? " + link + " (?:r\\$ ?)?" + num + "(?![a-z0-9])", "$1")
+    t = t.replaceAll("([0-9]) ?[-~] ?[0-9]+", "$1")
+    var words = t.replaceAll("\\s+", " ").trim().split(" ")
+    var verbs = listOf("gastei", "paguei", "comprei", "custou", "transferi")
+    var chosen = -1
+    var marked = false
+    var hasVerb = false
+    for (var i = 0; i < words.length; i++) {
+        var word = words[i].toLowerCase()
+        if (verbs.contains(word)) {
+            hasVerb = true
+        }
+        var bare = word.replace("r$", "")
+        while (bare.endsWith(",") || bare.endsWith(".") || bare.endsWith("!") || bare.endsWith("?")) {
+            bare = bare.substring(0, bare.length() - 1)
+        }
+        var before = ""
+        if (i > 0) {
+            before = words[i - 1].toLowerCase()
+        }
+        var isApp = bare == "99" && listOf("no", "na", "do", "com", "pelo", "pela", "uber", "app").contains(before)
+        if (!bare.matches(num) || isApp) {
+            continue
+        }
+        var sure = word.startsWith("r$") || before == "r$" || before == "por" || verbs.contains(before) || (i + 1 < words.length && isCurrencyWord(words[i + 1].toLowerCase()))
+        if (!marked) {
+            chosen = i
+            marked = sure
+        }
+    }
+    var out = ""
+    for (var i = 0; i < words.length; i++) {
+        var word = words[i]
+        if (i == chosen) {
+            word = amountText
+        } else if (i == chosen - 1 && word.toLowerCase() == "r$") {
+            continue
+        } else if (chosen >= 0 && i == chosen + 1 && isCurrencyWord(word.toLowerCase())) {
+            continue
+        }
+        out = out + word + " "
+        if (chosen < 0 && verbs.contains(word.toLowerCase())) {
+            out = out + amountText + " "
+        }
+    }
+    if (!hasVerb) {
+        if (chosen < 0) {
+            out = amountText + " " + out
+        }
+        out = "gastei " + out
+    }
+    return out.trim()
+}
+
+// Resposta curta ("foi 35", "R$ 35,50") logo depois de perguntarmos o valor exato: junta com o assunto, a
+// caixinha e a data da mensagem anterior ("uns 30 ou 40 no uber") e registra. null = segue o fluxo normal.
+String? exactAmountAnswerReply(String userId, String message, String monthStart, Source source) {
+    var lower = message.trim().toLowerCase()
+    if (!lower.matches("((foi|foram|deu|custou|gastei|paguei) )?(exatamente |exatos )?(r\\$ ?)?[0-9][0-9.,]*( reais| conto| contos| pila)?[.!]*")) {
+        return null
+    }
+    var recent = findRecentChatMessages(userId, 2)
+    if (recent.size < 2 || recent.get(0).role != ChatRole.USER || recent.get(1).role != ChatRole.ASSISTANT || !recent.get(1).content.contains("quanto você gastou exatamente")) {
+        return null
+    }
+    var amount = parseChatAmountPart(lower)
+    if (amount <= 0.0) {
+        return null
+    }
+    var amountText = formatBrl(toCents(amount))
+    var previous = recent.get(0).content
+    var rebuilt = withExactAmount(previous, amountText)
+    var subjects = 0
+    var parts = rebuilt.toLowerCase().split(" e ")
+    for (var part in parts) {
+        if (findMentionedEnvelopeInPart(userId, part) != null || classifyChatExpenseCategory(part) != Category.OTHER) {
+            subjects = subjects + 1
+        }
+    }
+    // Dois gastos na mesma frase: nao adivinha a qual o valor pertence.
+    if (subjects > 1 || (subjects == 0 && parts.length > 1)) {
+        return "Certo, " + amountText + ". Para eu salvar no lugar certo, me diga também com o que foi, por exemplo: gastei " + amountText + " no mercado."
+    }
+    return coachReplyOfflineOnDate(userId, rebuilt, monthStart, source, previous)
+}
+
+// ---------- Caixinha sugerida (C3) ----------
+// A pergunta vai no texto com o assunto entre aspas; a resposta da pessoa e lida a partir dele.
+String boxQuestionMarker() {
+    return "Onde eu coloco o gasto com \""
+}
+
+// As opcoes vao tambem no texto: os botoes nao voltam quando a conversa e recarregada.
+String boxQuestion(String subject, Category category) {
+    var choices = boxOptions(subject, category).map((o: ChatInteractionOption) -> o.label().replace("Criar caixinha ", "criar a caixinha ").replace("Usar ", "usar "))
+    return boxQuestionMarker() + subject + "\"? Posso " + choices.join(" ou ") + "."
+}
+
+// Assunto igual ao nome da categoria: so criar. Categoria desconhecida sem assunto: so usar Outros.
+List<ChatInteractionOption> boxOptions(String subject, Category category) {
+    var options: List<ChatInteractionOption> = listOf()
+    var same = isCategorySubject(subject, category)
+    if (!(same && category == Category.OTHER)) {
+        options.add(ChatInteractionOption("opt_box_new", "Criar caixinha " + capitalized(subject), "BOX_NEW", "ESCOLHER_CAIXINHA", "wallet", 0))
+    }
+    if (!same || category == Category.OTHER) {
+        options.add(ChatInteractionOption("opt_box_category", "Usar " + categoryLabel(category), "BOX_CATEGORY", "ESCOLHER_CAIXINHA", "wallet", 0))
+    }
+    return options
+}
+
+// Categoria do gasto que ainda espera a caixinha.
+Category pendingCategory(TransactionEntity expense) {
+    var saved = expense.category
+    if (saved != null) {
+        return saved
+    }
+    return Category.OTHER
+}
+
+String capitalized(String text) {
+    if (text == "") {
+        return ""
+    }
+    return text.substring(0, 1).toUpperCase() + text.substring(1)
+}
+
+// Assunto dito no gasto ("30 reais em cafeteria" = "cafeteria"); "" quando a frase so tem o valor.
+String spendSubject(String rawPart) {
+    var text = rawPart.trim()
+    var at = text.toLowerCase().indexOf("caixinha")
+    if (at >= 0) {
+        text = text.substring(0, at).trim()
+    }
+    var drop = setOf("r$", "$", "reais", "real", "centavos", "conto", "contos", "pila", "hoje", "ontem", "anteontem", "agora", "gastei", "gasto", "gastos", "paguei", "pague", "comprei", "custou", "foi", "deu", "registra", "registre", "lança", "lanca", "lance", "coloca", "coloque", "fiz", "transferi", "pix", "acabei", "eu", "ali", "aqui", "lá", "mais", "algo", "coisa", "coisas")
+    var edge = setOf("no", "na", "nos", "nas", "em", "num", "numa", "com", "de", "do", "da", "um", "uma", "uns", "umas", "o", "a", "os", "as", "pra", "pro", "para", "por", "pelo", "pela", "e", "meu", "minha")
+    var words: List<String> = listOf()
+    for (var raw in text.toLowerCase().split(" ")) {
+        var word = raw.replaceAll("[.,!?;:\"'()~]+$", "").replaceAll("^[\"'()~]+", "")
+        var number = word.replace("r$", "").replace("$", "").replace(".", "").replace(",", "")
+        if (word != "" && !drop.contains(word) && !(number != "" && strings.isNumeric(number))) {
+            words.add(word)
+        }
+    }
+    while (!words.isEmpty() && edge.contains(words.get(0))) {
+        words.remove(0)
+    }
+    while (!words.isEmpty() && edge.contains(words.get(words.size - 1))) {
+        words.remove(words.size - 1)
+    }
+    var subject = cleanEnvelopeName(words.join(" "))
+    if (subject.length() < 2 || subject.length() > 40) {
+        return ""
+    }
+    return subject.toLowerCase()
+}
+
+// Assuntos da pergunta: o primeiro e o perguntado, os outros vem depois.
+List<String> questionSubjects(String reply) {
+    var subjects: List<String> = listOf()
+    var at = reply.indexOf(boxQuestionMarker())
+    if (at < 0) {
+        return subjects
+    }
+    var pieces = reply.substring(at + boxQuestionMarker().length()).split("\"")
+    for (var i = 0; i < pieces.length; i = i + 2) {
+        if (i == 0 || pieces[i - 1].contains("Depois pergunto")) {
+            subjects.add(pieces[i])
+        }
+    }
+    return subjects
+}
+
+String pendingBoxQuestions(String userId, List<String> subjects) {
+    var category = Category.OTHER
+    var expense = latestBoxlessExpense(userId, subjects.get(0))
+    if (expense != null) {
+        category = pendingCategory(expense)
+    }
+    var text = boxQuestion(subjects.get(0), category)
+    for (var i = 1; i < subjects.size; i++) {
+        text = text + " Depois pergunto sobre \"" + subjects.get(i) + "\"."
+    }
+    return text
+}
+
+ChatInteractionPayload? boxSuggestion(String userId, String reply) {
+    var subjects = questionSubjects(reply)
+    if (subjects.isEmpty()) {
+        return null
+    }
+    var subject = subjects.get(0)
+    var expense = latestBoxlessExpense(userId, subject)
+    if (expense == null) {
+        return null
+    }
+    var category = pendingCategory(expense)
+    return ChatInteractionPayload("BOX_SUGGESTION", boxQuestion(subject, category), textOrNull(""), textOrNull(""), textOrNull(""), textOrNull(""), textOrNull(""), null, null, boxOptions(subject, category), listOf())
+}
+
+// "Criar caixinha X" ou "Usar Y" (botao ou digitado) para um gasto que esta sem caixinha. null = outra coisa.
+String? boxAnswerReply(String userId, String message) {
+    var key = envelopeNameKey(cleanEnvelopeName(message)).replace("criar a caixinha ", "criar caixinha ")
+    if (!key.startsWith("criar caixinha ") && !key.startsWith("usar ")) {
+        return null
+    }
+    var subjects: List<String> = listOf()
+    for (var m in findRecentChatMessages(userId, 10)) {
+        if (m.role == ChatRole.ASSISTANT && m.content.contains(boxQuestionMarker())) {
+            subjects = questionSubjects(m.content)
+        }
+    }
+    var subject = ""
+    var creating = key.startsWith("criar caixinha ")
+    if (creating) {
+        subject = key.substring(15).trim()
+    } else {
+        for (var s in subjects) {
+            if (subject == "" && latestBoxlessExpense(userId, s) != null) {
+                subject = s
+            }
+        }
+    }
+    if (subject == "") {
+        return null
+    }
+    var expense = latestBoxlessExpense(userId, subject)
+    if (expense == null) {
+        return null
+    }
+    var category = pendingCategory(expense)
+    if (!creating && envelopeNameKey(categoryLabel(category)) != key.substring(5).trim()) {
+        return null
+    }
+    var name = ""
+    if (creating && !isCategorySubject(expense.description, category)) {
+        name = capitalized(expense.description)
+    }
+    var box = resolveExpenseEnvelope(userId, null, name, category)
+    if (!attachExpenseToBox(userId, expense.description, box.envelope().id)) {
+        return null
+    }
+    var boxName = envelopeDisplayName(box.envelope())
+    var reply = "Pronto! Coloquei o gasto de " + formatBrl(expense.amountCents) + " na caixinha " + boxName + "."
+    if (box.created()) {
+        reply = "Pronto! Criei a caixinha " + boxName + " e coloquei nela o gasto de " + formatBrl(expense.amountCents) + "."
+    }
+    var remaining: List<String> = listOf()
+    var answered = false
+    for (var s in subjects) {
+        if (!answered && envelopeNameKey(s) == envelopeNameKey(expense.description)) {
+            answered = true
+        } else if (latestBoxlessExpense(userId, s) != null) {
+            remaining.add(s)
+        }
+    }
+    if (!remaining.isEmpty()) {
+        reply = reply + " " + pendingBoxQuestions(userId, remaining)
+    }
+    return reply
+}
+
+Bool isSpendPhrase(String userId, String lower, Source source) {
+    var isQuestionQuery = lower.contains("?") || lower.contains("quanto ") || lower.contains("qual o pulso") || lower.contains("saldo") || lower.contains("disponível para") || lower.contains("disponivel para")
+    var isExpenseVerb = !isQuestionQuery && (lower.contains("gastei") || lower.contains("gasto") || lower.contains("comprei") || lower.contains("paguei") || lower.contains("pague") || lower.contains("lança") || lower.contains("lanca") || lower.contains("registra") || lower.contains("coloca") || lower.contains("fiz um pix") || lower.contains("transferi"))
+    var isImplicitTextExpense = !isQuestionQuery && !lower.contains("fatura") && !lower.contains("extrato") && !lower.contains("caixinha") && !lower.contains("limite") && !lower.contains("recebi") && !lower.contains("ganhei") && parseChatAmountPart(lower) > 0.0 && (classifyChatExpenseCategory(lower) != Category.OTHER || lower.contains(" em ") || lower.contains(" no ") || lower.contains(" na ") || lower.contains(" com "))
+    var isVoiceExpenseCandidate = source == Source.VOICE && !isQuestionQuery && !lower.contains("pulso") && parseChatAmountPart(lower) > 0.0
+    return isExpenseVerb || isImplicitTextExpense || isVoiceExpenseCandidate
+}
+
+// "gastei 30 reais no dia do vencimento da fatura" e gasto avulso: a fatura so marca o dia.
+// "gastei 500 na fatura" e "paguei a fatura" continuam fora daqui.
+Bool isSpendNearInvoiceText(String userId, String lower) {
+    return (lower.contains("gastei") || lower.contains("comprei")) && !lower.contains("?") && !lower.contains("quanto ") && !lowerHasAny(lower, listOf("na fatura", "com a fatura", "com fatura", "de fatura")) && parseChatAmountPart(lower) > 0.0 && !isAmbiguousBillPaymentOrPersonalPix(userId, lower)
+}
+
+Bool mentionsDocument(String lower) {
+    return lower.contains("fatura") || lower.contains("extrato") || lower.contains(".pdf") || lower.contains(".docx") || lower.contains(".jpeg") || lower.contains(".jpg") || lower.contains(".png")
+}
+
+// Mensagem que registra gasto agora, com valor exato. Com um provedor de IA proprio, quem registra e o modelo.
+Bool isDirectSpend(String userId, String message, Source source) {
+    var lower = message.trim().toLowerCase()
+    if (llmConfigured() && openAiBaseUrl() != "https://api.openai.com/v1") {
+        return false
+    }
+    if (lower.startsWith("sim") || parseChatAmountPart(lower) <= 0.0 || !isSpendPhrase(userId, lower, source)) {
+        return false
+    }
+    if (mentionsDocument(lower) && !isSpendNearInvoiceText(userId, lower)) {
+        return false
+    }
+    return !isAmbiguousBillPaymentOrPersonalPix(userId, lower) && !isUncertainAmount(lower)
+}
+
+// Resposta de um gasto avulso, com o cartao de caixinha sugerida quando falta escolher.
+InvoiceChatTurnResult? expenseTurnFor(String userId, String message) {
+    var rawBody = body()
+    var source = parseChatSource(rawBody)
+    var monthStart = monthStartIso()
+    var reply = boxAnswerReply(userId, message)
+    if (reply == null) {
+        reply = exactAmountAnswerReply(userId, message, monthStart, source)
+    }
+    if (reply == null && !rawBody.contains("\"documentId\"") && isDirectSpend(userId, message, source)) {
+        reply = coachReplyOfflineWithSource(userId, message, monthStart, source)
+    }
+    if (reply == null) {
+        return null
+    }
+    saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, message, nowIso()))
+    saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(reply), nowIso()))
+    return InvoiceChatTurnResult(reply, boxSuggestion(userId, reply))
+}
+
+String expenseFallbackNotice() {
+    return "Não reconheci a categoria, então ficou na caixinha Outros. Na próxima vez, diga a caixinha: gastei 20 na caixinha Pet."
+}
+
 String coachReplyOfflineWithSource(String userId, String rawMsg, String monthStart, Source source) {
+    return coachReplyOfflineOnDate(userId, rawMsg, monthStart, source, rawMsg)
+}
+
+// dateText = frase de onde sai a data do gasto (a propria, ou a do valor aproximado que ela responde).
+String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, Source source, String dateText) {
     var msg = rawMsg.trim()
     var lower = msg.toLowerCase()
     var user = findUserById(userId)
@@ -884,8 +1475,10 @@ String coachReplyOfflineWithSource(String userId, String rawMsg, String monthSta
         return "Ainda não encontrei nenhum documento financeiro processado para confirmar os lançamentos. Envie sua fatura ou extrato primeiro para eu analisar os dados reais."
     }
 
+    var isSpendNearInvoice = isSpendNearInvoiceText(userId, lower)
+
     // 3. Fatura / extrato recebido (PDF, PNG, JPEG, DOCX) -> Passo 1 (leitura exclusiva do KofDB)
-    if (lower.contains("fatura") || lower.contains("extrato") || lower.contains(".pdf") || lower.contains(".docx") || lower.contains(".jpeg") || lower.contains(".jpg") || lower.contains(".png")) {
+    if (!isSpendNearInvoice && mentionsDocument(lower)) {
         var fname = extractFilenameFromChatMsg(msg)
         var docRow = findLatestFinancialDocumentRowByUser(userId)
         if (fname != "") {
@@ -931,15 +1524,16 @@ String coachReplyOfflineWithSource(String userId, String rawMsg, String monthSta
         }
         var periodKey = "month"
         var periodLabel = "neste mês"
-        if (lower.contains("semana")) {
+        var askedMonth = monthKeyFromQuestion(lower)
+        if (askedMonth != "") {
+            periodKey = askedMonth
+            periodLabel = "em " + formatPeriodPt(askedMonth).toLowerCase()
+        } else if (lower.contains("semana")) {
             periodKey = "week"
             periodLabel = "nesta semana"
         } else if (lower.contains("ano")) {
             periodKey = "year"
             periodLabel = "neste ano"
-        } else if (lower.contains("novembro")) {
-            periodKey = "2026-11"
-            periodLabel = "em novembro"
         } else if (lower.contains("tudo") || lower.contains("total geral")) {
             periodKey = "all"
             periodLabel = "em todo o histórico"
@@ -952,109 +1546,141 @@ String coachReplyOfflineWithSource(String userId, String rawMsg, String monthSta
     }
 
     // 4. Registro de gastos por texto / voz (todas as 12 categorias + caixinha explicitamente citada + Source.VOICE)
-    var isQuestionQuery = lower.contains("?") || lower.contains("quanto ") || lower.contains("qual o pulso") || lower.contains("saldo") || lower.contains("disponível para") || lower.contains("disponivel para")
-    var isExpenseVerb = !isQuestionQuery && (lower.contains("gastei") || lower.contains("gasto") || lower.contains("comprei") || lower.contains("paguei") || lower.contains("pague") || lower.contains("lança") || lower.contains("lanca") || lower.contains("registra") || lower.contains("coloca") || lower.contains("fiz um pix") || lower.contains("transferi"))
-    var isImplicitTextExpense = !isQuestionQuery && !lower.contains("fatura") && !lower.contains("extrato") && !lower.contains("caixinha") && !lower.contains("limite") && !lower.contains("recebi") && !lower.contains("ganhei") && parseChatAmountPart(lower) > 0.0 && (classifyChatExpenseCategory(lower) != Category.OTHER || lower.contains(" em ") || lower.contains(" no ") || lower.contains(" na ") || lower.contains(" com "))
-    var isVoiceExpenseCandidate = source == Source.VOICE && !isQuestionQuery && !lower.contains("pulso") && parseChatAmountPart(lower) > 0.0
-    if ((isExpenseVerb || isImplicitTextExpense || isVoiceExpenseCandidate) && isAmbiguousBillPaymentOrPersonalPix(userId, lower)) {
+    var isQuestionQuery = lower.contains("?") || lower.contains("quanto ")
+    var isExpenseVerb = !isQuestionQuery && (lower.contains("gastei") || lower.contains("gasto") || lower.contains("comprei") || lower.contains("paguei"))
+    var isSpend = isSpendPhrase(userId, lower, source)
+    if (isSpend && isAmbiguousBillPaymentOrPersonalPix(userId, lower)) {
         return "Pergunta de segurança antes de lançar nas suas caixinhas: esse valor foi um gasto de consumo deste mês ou uma transferência pessoal / pagamento de fatura anterior? Se foi um gasto do mês, me diga em qual caixinha ou categoria quer registrar."
     }
-    if (isExpenseVerb || isImplicitTextExpense || isVoiceExpenseCandidate) {
+    if (isSpend && isUncertainAmount(lower)) {
+        return "Você me passou um valor aproximado, então ainda não salvei nada. Para eu não estimar nem inventar: quanto você gastou exatamente? Me diga com o valor em reais, por exemplo: gastei R$ 35 no almoço."
+    }
+    if (isSpend) {
         var registeredCats: List<String> = listOf()
         var createdBoxes: List<String> = listOf()
         var editableCreatedBoxes: List<String> = listOf()
         var linkedBoxes: List<String> = listOf()
         var bucketNotes: List<String> = listOf()
         var controlWarnings: List<String> = listOf()
-        var rawParts = msg.split(" e ")
-        for (var rawPart in rawParts) {
+        var fallbackUsed = false
+        var pendingSubjects: List<String> = listOf()
+        // Datas e parcelas saem antes do corte em " e ", senao "entre os dias 10 e 12" viraria um gasto de 12.
+        var rawParts = withoutDatesAndInstallments(msg).split(" e ")
+        var today = localTodayIso()
+        var said = spokenDates(dateText)
+        // Duas datas ou mais: cada gasto precisa trazer a sua. Confere todas antes de gravar qualquer um.
+        var dateEach = said.days.size > 1
+        if (parseChatAmountPart(msg.toLowerCase()) > 0.0) {
+            if (said.unusable || (dateEach && msg != dateText.trim())) {
+                return askSpentDateReply()
+            }
+            if (dateEach) {
+                rawParts = msg.split(" e ")
+                for (var segment in rawParts) {
+                    if (parseChatAmountPart(segment.toLowerCase()) > 0.0 && spokenDates(segment).days.size != 1) {
+                        return askSpentDateReply()
+                    }
+                }
+            }
+        }
+        var pastDates: List<String> = listOf()
+        var savedCents: List<Long> = listOf()
+        for (var segment in rawParts) {
+            var rawPart = segment
+            var day = today
+            if (said.days.size == 1) {
+                day = said.days.get(0)
+            }
+            if (dateEach) {
+                var own = spokenDates(segment).days
+                if (own.size == 1) {
+                    day = own.get(0)
+                }
+                rawPart = withoutDatesAndInstallments(segment)
+            }
             var part = rawPart.toLowerCase()
             var amt = parseChatAmountPart(part)
-            var matchedEnv = findMentionedEnvelopeInPart(userId, part)
-            var matchedEnvId: String? = textOrNull("")
-            var customBoxCreatedNow = false
-            var catName = "outros"
-            var catEnum = Category.OTHER
-            if (part.contains("alimentação") || part.contains("alimentacao") || part.contains("almoço") || part.contains("almoco") || part.contains("jantar") || part.contains("café") || part.contains("cafe") || part.contains("restaurante") || part.contains("lanche") || part.contains("comida") || part.contains("ifood") || part.contains("delivery") || part.contains("padaria") || part.contains("lanchonete") || part.contains("food")) {
-                catName = "alimentação"
-                catEnum = Category.FOOD
-            } else if (part.contains("mercado") || part.contains("supermercado") || part.contains("feira") || part.contains("hortifruti") || part.contains("atacadao") || part.contains("atacadão") || part.contains("acougue") || part.contains("açougue")) {
-                catName = "mercado"
-                catEnum = Category.GROCERIES
-            } else if (part.contains("farmacia") || part.contains("farmácia") || part.contains("drogaria") || part.contains("remedio") || part.contains("remédio") || part.contains("medicamento")) {
-                catName = "farmácia"
-                catEnum = Category.PHARMA
-            } else if (part.contains("uber") || part.contains("99") || part.contains("taxi") || part.contains("táxi") || part.contains("transporte") || part.contains("onibus") || part.contains("ônibus") || part.contains("metro") || part.contains("metrô") || part.contains("passagem") || part.contains("trem")) {
-                catName = "transporte"
-                catEnum = Category.TRANSPORT
-            } else if (part.contains("gasolina") || part.contains("combustivel") || part.contains("combustível") || part.contains("etanol") || part.contains("diesel") || part.contains("posto") || part.contains("estacionamento") || part.contains("pedagio") || part.contains("pedágio") || part.contains("oficina") || part.contains("ipva")) {
-                catName = "combustível"
-                catEnum = Category.AUTO
-            } else if (part.contains("aluguel") || part.contains("condominio") || part.contains("condomínio") || part.contains("iptu") || part.contains("energia") || part.contains("luz") || part.contains("agua") || part.contains("água") || part.contains("internet") || part.contains("moradia") || part.contains("casa")) {
-                catName = "moradia"
-                catEnum = Category.HOUSING
-            } else if (part.contains("medico") || part.contains("médico") || part.contains("consulta") || part.contains("dentista") || part.contains("exame") || part.contains("clinica") || part.contains("clínica") || part.contains("hospital") || part.contains("psicologo") || part.contains("psicólogo") || part.contains("saude") || part.contains("saúde") || part.contains("academia")) {
-                catName = "saúde"
-                catEnum = Category.HEALTH
-            } else if (part.contains("curso") || part.contains("faculdade") || part.contains("escola") || part.contains("livro") || part.contains("livros") || part.contains("apostila") || part.contains("ingles") || part.contains("inglês") || part.contains("educacao") || part.contains("educação")) {
-                catName = "educação"
-                catEnum = Category.EDUCATION
-            } else if (part.contains("cinema") || part.contains("teatro") || part.contains("show") || part.contains("viagem") || part.contains("bar") || part.contains("festa") || part.contains("lazer") || part.contains("passeio") || part.contains("ingresso") || part.contains("parque")) {
-                catName = "lazer"
-                catEnum = Category.LEISURE
-            } else if (part.contains("roupa") || part.contains("tenis") || part.contains("tênis") || part.contains("sapato") || part.contains("loja") || part.contains("shopping") || part.contains("presente") || part.contains("amazon") || part.contains("shopee") || part.contains("mercadolivre") || part.contains("compra")) {
-                catName = "compras"
-                catEnum = Category.SHOPPING
-            } else if (part.contains("netflix") || part.contains("spotify") || part.contains("youtube") || part.contains("disney") || part.contains("icloud") || part.contains("assinatura") || part.contains("streaming")) {
-                catName = "assinaturas"
-                catEnum = Category.SUBSCRIPTIONS
-            }
-            if (matchedEnv == null && amt > 0.0) {
-                var explicitBoxRequest = part.contains("caixinha ")
-                var customTopic = extractCustomExpenseTopic(rawPart)
-                if ((explicitBoxRequest || catEnum == Category.OTHER) && customTopic != "") {
-                    var autoCustom = autoCreateCustomEditableEnvelope(userId, customTopic, catEnum)
-                    if (autoCustom != null) {
-                        matchedEnv = autoCustom
-                        customBoxCreatedNow = true
+            if (amt > 0.0) {
+                var catEnum = classifyChatExpenseCategory(part)
+                var mentionedEnv = findMentionedEnvelopeInPart(userId, part)
+                // So cria caixinha com nome livre quando a pessoa pede ("na caixinha Cachorro").
+                var requestedName = ""
+                if (mentionedEnv == null && part.contains("caixinha ")) {
+                    requestedName = extractCustomExpenseTopic(rawPart)
+                }
+                // O assunto dito e a descricao; sem assunto, o nome da categoria.
+                var description = spendSubject(rawPart)
+                if (description == "") {
+                    description = categoryLabel(catEnum).toLowerCase()
+                    if (catEnum == Category.AUTO) {
+                        description = "combustível"
                     }
                 }
-            }
-            if (matchedEnv != null) {
-                matchedEnvId = matchedEnv.id
+                var dayText = day.substring(8, 10) + "/" + day.substring(5, 7) + "/" + day.substring(0, 4)
+                if (mentionedEnv == null && requestedName == "") {
+                    mentionedEnv = knownExpenseEnvelope(userId, description, catEnum)
+                    if (mentionedEnv == null) {
+                        // C3: salva sem caixinha e pergunta.
+                        persistTransactionWithoutBox(description, amt, catEnum, userId, source, spentAtIso(day))
+                        pendingSubjects.add(description)
+                        savedCents.add(toCents(amt))
+                        if (day != today && !pastDates.contains(dayText)) {
+                            pastDates.add(dayText)
+                        }
+                        var pendingName = categoryLabel(catEnum).toLowerCase()
+                        if (catEnum == Category.AUTO) {
+                            pendingName = "combustível"
+                        }
+                        if (!registeredCats.contains(pendingName)) {
+                            registeredCats.add(pendingName)
+                        }
+                        continue
+                    }
+                }
+                var box = resolveExpenseEnvelope(userId, mentionedEnv, requestedName, catEnum)
+                var boxLabel = envelopeDisplayName(box.envelope())
                 if (catEnum == Category.OTHER) {
-                    var envCat = resolveCategoryForEnvelopeName(matchedEnv.categoryName)
+                    var envCat = resolveCategoryForEnvelopeName(box.envelope().categoryName)
                     if (envCat != null) {
                         catEnum = envCat
-                        catName = categoryLabel(envCat).toLowerCase()
-                    } else {
-                        catName = envelopeDisplayName(matchedEnv).toLowerCase()
                     }
                 }
-            }
-            if (amt > 0.0) {
-                var txRes = persistTransactionWithSource(catName, amt, catEnum, "BRL", matchedEnvId, userId, source)
-                var boxLabel = categoryLabel(catEnum)
-                if (matchedEnv != null) {
-                    boxLabel = envelopeDisplayName(matchedEnv)
+                var catName = categoryLabel(catEnum).toLowerCase()
+                if (catEnum == Category.AUTO) {
+                    catName = "combustível"
+                } else if (catEnum == Category.OTHER) {
+                    catName = boxLabel.toLowerCase()
                 }
-                if (txRes.envelopeCreated || customBoxCreatedNow) {
+                if (spendSubject(rawPart) == "") {
+                    description = catName
+                }
+                if (box.fallback()) {
+                    fallbackUsed = true
+                }
+                var txRes = persistTransactionAt(description, amt, catEnum, "BRL", box.envelope().id, userId, source, spentAtIso(day))
+                savedCents.add(toCents(amt))
+                if (day != today && !pastDates.contains(dayText)) {
+                    pastDates.add(dayText)
+                }
+                // O aviso de limite e sobre o mes atual: gasto de mes anterior nao o dispara.
+                var thisMonth = day.substring(0, 7) == today.substring(0, 7)
+                if (box.created()) {
                     if (!createdBoxes.contains(boxLabel)) {
                         createdBoxes.add(boxLabel)
                     }
-                    if (customBoxCreatedNow && !editableCreatedBoxes.contains(boxLabel)) {
+                    if (requestedName != "" && !editableCreatedBoxes.contains(boxLabel)) {
                         editableCreatedBoxes.add(boxLabel)
                     }
-                } else if (!linkedBoxes.contains(boxLabel)) {
+                } else if (!box.fallback() && !linkedBoxes.contains(boxLabel) && !createdBoxes.contains(boxLabel)) {
                     linkedBoxes.add(boxLabel)
                 }
                 var bucketVal = txRes.bucket
                 if (bucketVal != null && !bucketNotes.contains(bucketVal)) {
                     bucketNotes.add(bucketVal)
                 }
-                if (txRes.controlStatus == "ESTOURADO" && !controlWarnings.contains("a caixinha " + boxLabel + " passou do limite planejado no seu onboarding")) {
+                if (thisMonth && txRes.controlStatus == "ESTOURADO" && !controlWarnings.contains("a caixinha " + boxLabel + " passou do limite planejado no seu onboarding")) {
                     controlWarnings.add("a caixinha " + boxLabel + " passou do limite planejado no seu onboarding")
-                } else if (txRes.controlStatus == "ALERTA" && !controlWarnings.contains("a caixinha " + boxLabel + " já passou de 80% do limite planejado")) {
+                } else if (thisMonth && txRes.controlStatus == "ALERTA" && !controlWarnings.contains("a caixinha " + boxLabel + " já passou de 80% do limite planejado")) {
                     controlWarnings.add("a caixinha " + boxLabel + " já passou de 80% do limite planejado")
                 }
                 if (catName.length() > 0 && !registeredCats.contains(catName)) {
@@ -1110,7 +1736,40 @@ String coachReplyOfflineWithSource(String userId, String rawMsg, String monthSta
             if (!controlWarnings.isEmpty()) {
                 warnText = " Atenção: " + controlWarnings.get(0) + "."
             }
-            return "Beleza! Seus gastos (" + catsText + ") foram registrados." + boxText + warnText + " Seu pulso atual para terminar o mês no azul é de " + pNow + "/dia. Se quiser dar uma economizada, seu pulso é de " + pEco + "/dia."
+            // Caixinha que ja existia: a pessoa tambem precisa saber onde o gasto entrou.
+            var whereText = ""
+            if (linkedBoxes.size > 0 && (source != Source.VOICE || createdBoxes.size > 0)) {
+                var known = linkedBoxes.get(0)
+                for (var wi = 1; wi < linkedBoxes.size; wi++) {
+                    known = known + ", " + linkedBoxes.get(wi)
+                }
+                if (linkedBoxes.size == 1) {
+                    whereText = " Entrou na caixinha " + known + "."
+                } else {
+                    whereText = " Entraram nas caixinhas " + known + "."
+                }
+            }
+            if (fallbackUsed) {
+                whereText = whereText + " " + expenseFallbackNotice()
+            }
+            if (!pastDates.isEmpty()) {
+                whereText = whereText + " Data registrada: " + pastDates.join(", ") + "."
+            }
+            var installment = installmentValue(dateText)
+            if (installment > 0.0) {
+                // Respondendo a um valor aproximado, a parcela e o valor exato informado agora.
+                var installmentCents = toCents(installment)
+                if (msg != dateText.trim() && savedCents.size == 1) {
+                    installmentCents = savedCents.get(0)
+                }
+                if (savedCents.contains(installmentCents)) {
+                    whereText = whereText + " Registrei só uma parcela de " + formatBrl(installmentCents) + ". As outras parcelas não foram lançadas."
+                }
+            }
+            if (!pendingSubjects.isEmpty()) {
+                whereText = whereText + " Salvei sem caixinha. " + pendingBoxQuestions(userId, pendingSubjects)
+            }
+            return "Beleza! Seus gastos (" + catsText + ") foram registrados." + boxText + warnText + " Seu pulso atual para terminar o mês no azul é de " + pNow + "/dia. Se quiser dar uma economizada, seu pulso é de " + pEco + "/dia." + whereText
         }
     }
 
@@ -1260,6 +1919,9 @@ String chatEnvelopeStatus(String userId, String name) {
         statusText = "Estourada"
     }
     var display = envelopeDisplayName(env)
+    if (limit <= 0) {
+        return "Na caixinha " + display + " você gastou " + formatBrl(spent) + " neste mês. Ela ainda não tem limite definido."
+    }
     if (spent > limit) {
         return "Na caixinha " + display + " você gastou " + formatBrl(spent) + " de " + formatBrl(limit) + " neste mês e passou " + formatBrl(spent - limit) + " do limite (" + statusText + ")."
     }
@@ -1472,9 +2134,19 @@ ChatSelectableItem reserveChoice(String id, String label, String subtitle, Strin
     return ChatSelectableItem(id, label, "Destino", "RESERVE", amountText, cents as Int, subtitle, false)
 }
 
+// Turno deterministico que a rota do chat chama antes de tudo (main.kf): declaracao de reserva ou gasto
+// avulso, os dois com cartao de opcoes. Null = segue o fluxo normal.
+InvoiceChatTurnResult? reserveDeclarationTurnFor(String userId, String message) {
+    var reserve = reserveProposalTurnFor(userId, message)
+    if (reserve != null) {
+        return reserve
+    }
+    return expenseTurnFor(userId, message)
+}
+
 // Turno do chat: salva a mensagem do usuário e a resposta, e devolve a
 // proposta com o checklist. Null quando a mensagem não é uma declaração.
-InvoiceChatTurnResult? reserveDeclarationTurnFor(String userId, String message) {
+InvoiceChatTurnResult? reserveProposalTurnFor(String userId, String message) {
     var lower = message.trim().toLowerCase()
     if (!isReserveDeclaration(lower)) {
         return null

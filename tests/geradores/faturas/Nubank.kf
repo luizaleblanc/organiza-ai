@@ -1,0 +1,88 @@
+package tests.geradores.faturas
+
+// Gera fatura-nubank-jan2026.pdf: fatura SINTÉTICA (nenhum dado real) no formato do Nubank.
+// O texto sai em células soltas (data, final do cartão, nome, valor), como no PDF do banco.
+// Respostas certas em tests/fixtures/fatura-nubank/ROTEIRO.md.
+import tests.geradores.faturas.Pdf
+
+// O sinal de menos do Nubank (U+2212) não existe em WinAnsi: usa o byte do travessão e o ToUnicode corrige.
+// Em hexadecimal, como no PDF do banco: é assim que o leitor consulta o ToUnicode.
+String hexa(Int valor, Int casas) {
+    var digitos = "0123456789ABCDEF"
+    var saida = ""
+    var resto = valor
+    while (saida.length < casas) {
+        saida = digitos.substring(resto % 16, resto % 16 + 1) + saida
+        resto = resto / 16
+    }
+    return saida
+}
+
+String celulaHexa(String s) {
+    var saida = ""
+    for (var i = 0; i < s.length; i++) {
+        var codigo = s.charAt(i) as Int
+        if (codigo == 8722) { codigo = 8211 }
+        saida += hexa(byteDoCaractere(codigo), 2)
+    }
+    return "<" + saida + ">"
+}
+
+String mapaToUnicode() {
+    var linhas = listOf<String>()
+    for (var b = 32; b < 256; b++) {
+        var codigo = unicodeDoByte(b)
+        if (b == 150) { codigo = 8722 }
+        if (codigo > 0) {
+            linhas.add("<" + hexa(b, 2) + "> <" + hexa(codigo, 4) + ">\n")
+        }
+    }
+    var mapa = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Teste def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+    for (var i = 0; i < linhas.size; i = i + 100) {
+        var parte = linhas.slice(i, 100)
+        mapa += parte.size + " beginbfchar\n"
+        for (var l in parte) { mapa += l }
+        mapa += "endbfchar\n"
+    }
+    return mapa + "endcmap\nend\nend"
+}
+
+List<String> comCabecalho(List<String> celulas) {
+    var pagina = listOf("CLIENTE FICTICIO DE TESTE", "FATURA 10 JAN 2026", "EMISSÃO E ENVIO 03 JAN 2026")
+    pagina.addAll(celulas)
+    return pagina
+}
+
+String pdfFaturaNubank() {
+    var paginas = listOf(
+        listOf("Olá, Cliente.", "Esta é a sua fatura de", "janeiro, no valor de", "R$ 556,08",
+            "Data de vencimento: 10 JAN 2026", "Período vigente: 03 DEZ a 03 JAN",
+            "Limite total do cartão de crédito: R$ 3.000,00"),
+        comCabecalho(listOf("Pagamento total da fatura", "R$ 556,08", "Parcelar em 3", "meses", "Total a pagar",
+            "Valor da parcela", "Juros totais", "R$ 640,20", "R$ 213,40", "R$ 84,12",
+            "Pagamento mínimo de", "R$ 83,41", "Nu Pagamentos S.A.")),
+        comCabecalho(listOf("RESUMO DA FATURA ATUAL", "Fatura anterior", "R$ 430,25", "Pagamento recebido", "−R$ 430,25",
+            "Total de compras de todos os cartões, 03 DEZ a 03 JAN", "R$ 556,08", "Total a pagar", "R$ 556,08",
+            "Fechamento da próxima fatura", "03 FEV 2026", "Saldo em aberto total", "R$ 700,00",
+            "Limite total", "R$ 3.000,00", "Saque no crédito", "R$ 500,00", "Pix no crédito", "R$ 3.000,00")),
+        comCabecalho(listOf("TRANSAÇÕES", "DE 03 DEZ A 03 JAN", "Cliente F Teste", "R$ 519,58",
+            "05 DEZ", "•••• 1111", "Supermercado Exemplo", "R$ 210,40",
+            "08 DEZ", "•••• 1111", "Loja Ficticia - Parcela 2/5", "R$ 89,90",
+            "12 DEZ", "•••• 2222", "Farmacia Modelo", "R$ 45,30",
+            "15 DEZ", "•••• 2222", "Netflix.Com", "R$ 44,90",
+            "20 DEZ", "•••• 2222", "Loja Virtual Teste", "R$ 60,00",
+            "22 DEZ", "•••• 2222", "Estorno de Loja Virtual Teste", "−R$ 60,00",
+            "28 DEZ", "•••• 2222", "Servico Exterior", "USD 10.00", "Conversão: USD 1 = R$ 5,50", "R$ 55,00",
+            "28 DEZ", "IOF de Servico Exterior", "R$ 1,93",
+            "02 JAN", "•••• 1111", "Restaurante Exemplo", "R$ 72,15")),
+        comCabecalho(listOf("TRANSAÇÕES", "DE 03 DEZ A 03 JAN", "Pagamentos e Financiamentos", "-R$ 393,75",
+            "10 DEZ", "Pagamento em 10 DEZ", "−R$ 430,25",
+            "10 DEZ", "Pessoa Ficticia - Parcela 1/3",
+            "Total a pagar: R$ 109,50 (valor da transação de R$ 100,00 + R$ 1,50 de IOF +",
+            "R$ 8,00 de juros) divididos em 3 parcelas de R$ 36,50.", "R$ 36,50",
+            "10 DEZ", "Saldo restante da fatura anterior", "R$ 0,01",
+            "10 DEZ", "Saldo restante da fatura anterior", "−R$ 0,01"))
+    )
+    var conteudos = paginas.map((p: List<String>) -> conteudoDaPagina("10", "14", "50 800", p.map((c: String) -> celulaHexa(c))))
+    return pdfDePaginas(conteudos, " /ToUnicode 4 0 R", listOf(objetoComStream(mapaToUnicode())))
+}

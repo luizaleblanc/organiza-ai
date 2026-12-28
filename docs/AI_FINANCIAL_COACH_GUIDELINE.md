@@ -69,7 +69,7 @@ Os códigos entre crases são internos: o coach nunca os mostra ao usuário (diz
 ### 2.6 Regras de saída do coach (valem para LLM e resposta offline)
 - **Zero emojis** e nenhum código interno na resposta: categorias saem em português (`categoryLabel` em `backend/coach.kf`, ex.: `TRANSPORT` -> "Transporte"); toda resposta do LLM passa por `sanitizeCoachReply` (`backend/coach_llm.kf`), que troca códigos de categoria, modelo e bucket pelo nome em português.
 - **Valores sempre em `R$ X.XXX,XX`** (`formatBrl`), e todos os números vêm do backend: a tool `getDailyPulse` devolve `pulseText` e `economicPulseText` já formatados; o LLM não calcula nem estima valores.
-- **Caixinha automática:** gasto em categoria sem caixinha cria a caixinha com o nome em português, no bucket do modelo do usuário e com limite pela regra de `chipLimit`; a resposta avisa ("Criei a caixinha Transporte para acompanhar esse gasto.").
+- **Caixinha sugerida, a pessoa decide:** gasto com valor exato é salvo na hora, com o assunto dito como descrição. Vai sem pergunta para a caixinha citada, para a que tem o nome do assunto, para a já escolhida antes para o mesmo assunto ou, quando o assunto é o nome da categoria, para a caixinha dela. Nos demais casos fica sem caixinha e o coach pergunta, com as opções também no texto ("Onde eu coloco o gasto com \"cafeteria\"? Posso criar a caixinha Cafeteria ou usar Alimentação."). Nenhuma caixinha é criada antes da resposta. A caixinha criada a partir de um gasto (sugerida, citada pelo nome, da categoria ou Outros) entra no bucket do modelo do usuário **sem limite** (limite 0, "Sem limite" na tela): o app nunca inventa limite nem altera o das outras caixinhas. Só os chips do onboarding criam caixinha com limite (`chipLimit`), porque a pessoa escolheu.
 
 ## 3. Métricas e Fórmulas em Tempo Real
 
@@ -78,7 +78,7 @@ Os códigos entre crases são internos: o coach nunca os mostra ao usuário (diz
 | **Pulso Diário** | Limite seguro para gastar hoje sem estourar o mês | `(Saldo do Mês - Reserva Comprometida) / Dias Restantes` |
 | **Pulso Econômico** | Sugestão suave para acelerar a meta de economia | `75% do Pulso Diário`, truncado no centavo (R$ 187,50 -> R$ 140,62) |
 | **Reserva Acumulada** | Colchão financeiro em construção | Soma dos aportes na caixinha de Reserva |
-| **Status da Caixinha** | Nível de consumo do teto planejado | < 80%: *Em dia* \| 80%-100%: *Alerta* \| > 100%: *Estourada* |
+| **Status da Caixinha** | Nível de consumo do limite definido; sem limite, não há Alerta nem Estourada | < 80%: *Em dia* \| 80%-100%: *Alerta* \| > 100%: *Estourada* |
 
 ---
 

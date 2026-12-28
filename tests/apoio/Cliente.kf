@@ -1,0 +1,186 @@
+package apoio
+
+// Apoio dos testes de fatura: conta nova, chamadas HTTP e conferência com uma linha por caso.
+// Endereço do servidor: BASE_URL (padrão http://localhost:8000). Fixtures: FIXTURES (padrão tests/fixtures).
+
+record Resposta(Int status, String corpo)
+
+record Evidencia(Int? page, Int? row, String? snippet)
+record Lancamento(String id, String? date, String descriptionRaw, Long? amountMinor, String? direction, String kind, String? installment, String? category, String reviewStatus, Evidencia evidence)
+record Total(String label, Long amountMinor)
+record Revisao(String documentId, String sourceType, String status, Int extractedCount, List<String> warnings, List<Total> totals, Bool reconciled, List<Lancamento> transactions)
+record Envio(String documentId, String status, Bool duplicate, Revisao review)
+
+record Resumo(Int extractedCount, Int incomeCount, Long incomeMinor, Int expenseCount, Long expenseMinor, Int internalTransferCount, Long internalTransferMinor, Int creditOperationCount, Long creditOperationMinor, Int billPaymentCount, Long billPaymentMinor, Int refundCount, Long refundMinor, Int pendingCount, Long pendingMinor, Int totalStatementRows, Int unverifiedPjIncomeCount, Long unverifiedPjIncomeMinor, Int otherIncomeCount, Long otherIncomeMinor)
+record UltimoDocumento(String documentId, Resumo summary)
+
+record Opcao(String id, String label)
+record Cartao(String type, List<Opcao> options)
+record RespostaChat(String reply, Cartao? interaction)
+
+record Transacao(String id, String description, String category, Double value, String? envelopeId, String? createdAt)
+record Caixinha(String id, String categoryName, Double currentSpent)
+record ItemPainel(String code, String label, Long totalMinor)
+record CaixinhaPainel(String id, String name, Long spentMinor)
+record Painel(Long confirmedTotalMinor, Int confirmedCount, List<ItemPainel> categories, List<CaixinhaPainel> envelopes)
+
+class Placar {
+    static Int passou = 0
+    static Int falhou = 0
+}
+
+String ambiente(String nome, String padrao) {
+    var v = config.env(nome)
+    if (v != null && v.trim() != "") {
+        return v.trim()
+    }
+    return padrao
+}
+
+String arquivo(String caminho) {
+    return ambiente("FIXTURES", "tests/fixtures") + "/" + caminho
+}
+
+// Uma linha por caso. Devolve o resultado para quem quiser interromper o cenário.
+Bool conferir(String id, String esperado, String obtido) {
+    var ok = esperado == obtido
+    if (ok) {
+        Placar.passou = Placar.passou + 1
+        println("PASSOU " + id + " | esperado: " + esperado + " | obtido: " + obtido)
+    } else {
+        Placar.falhou = Placar.falhou + 1
+        println("FALHOU " + id + " | esperado: " + esperado + " | obtido: " + obtido)
+    }
+    return ok
+}
+
+Bool conferirContem(String id, String trecho, String texto) {
+    if (texto.toLowerCase().contains(trecho.toLowerCase())) {
+        return conferir(id, "contém '" + trecho + "'", "contém '" + trecho + "'")
+    }
+    return conferir(id, "contém '" + trecho + "'", texto.replace("\n", " "))
+}
+
+// Fecha o cenário: o bloco test falha se algum caso dele falhou.
+void fechar(Int falhasAntes) {
+    var novas = Placar.falhou - falhasAntes
+    assert(novas == 0, "há caso FALHOU neste cenário; veja as linhas acima")
+}
+
+void resumoFinal() {
+    println("RESUMO: " + Placar.passou + " passou, " + Placar.falhou + " falhou")
+}
+
+Resposta chamar(String metodo, String rota, String token, String corpo) {
+    var url = ambiente("BASE_URL", "http://localhost:8000") + rota
+    // Vários cabeçalhos vão no mesmo texto, um por linha (contrato do http.send no Kof 0.8.1).
+    var cabecalhos = "Content-Type: application/json"
+    if (token != "") {
+        cabecalhos += "\nAuthorization: Bearer " + token
+    }
+    var r = http.send(metodo, url, corpo, cabecalhos)
+    return Resposta(r.status(), r.body())
+}
+
+// Resposta que o cenário precisa para continuar: status diferente interrompe com o corpo recebido.
+String exigir(Resposta r, Int status, String passo) {
+    if (r.status() != status) {
+        throw passo + ": esperado HTTP " + status + ", obtido " + r.status() + " " + r.corpo()
+    }
+    return r.corpo()
+}
+
+// Conta nova por cenário, com e-mail único e nome fictício.
+String novaConta(String apelido) {
+    var email = "teste-" + apelido + "-" + uuid.v4().substring(0, 13) + "@test.local"
+    var cadastro = chamar("POST", "/api/auth/register", "", json.encode(mapOf("firstName", "Pessoa", "lastName", "Teste", "email", email, "password", "Str0ng#Password")).replace("{", "{\"age\":30,"))
+    var token = exigir(cadastro, 200, "cadastro").trim()
+    exigir(chamar("POST", "/api/users/onboarding", token, "{\"salary\":3000.0,\"incomeType\":\"FIXED\",\"hasDebt\":false}"), 200, "onboarding")
+    return token
+}
+
+// Bytes em base64 (RFC 4648): encoding.base64Encode recebe String e reescreveria os bytes acima de 127 em UTF-8.
+String base64DeBytes(Int[] dados) {
+    var alfabeto = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    var saida = ""
+    var i = 0
+    while (i < dados.length) {
+        var b1 = 0
+        var b2 = 0
+        if (i + 1 < dados.length) { b1 = dados[i + 1] }
+        if (i + 2 < dados.length) { b2 = dados[i + 2] }
+        var trio = (dados[i] << 16) | (b1 << 8) | b2
+        saida += alfabeto.substring((trio >> 18) & 63, ((trio >> 18) & 63) + 1)
+        saida += alfabeto.substring((trio >> 12) & 63, ((trio >> 12) & 63) + 1)
+        if (i + 1 < dados.length) {
+            saida += alfabeto.substring((trio >> 6) & 63, ((trio >> 6) & 63) + 1)
+        } else {
+            saida += "="
+        }
+        if (i + 2 < dados.length) {
+            saida += alfabeto.substring(trio & 63, (trio & 63) + 1)
+        } else {
+            saida += "="
+        }
+        i = i + 3
+    }
+    return saida
+}
+
+String corpoDeEnvio(String base64, String nome, Bool recusarRepetido) {
+    return "{\"filename\":\"" + nome + "\",\"rejectDuplicate\":" + recusarRepetido + ",\"fileBase64\":\"" + base64 + "\"}"
+}
+
+Resposta enviar(String token, String caminho, Bool recusarRepetido) {
+    var nome = caminho.substring(caminho.lastIndexOf("/") + 1)
+    return chamar("POST", "/api/documents/upload", token, corpoDeEnvio(base64DeBytes(File(arquivo(caminho)).readBytes()), nome, recusarRepetido))
+}
+
+Envio lerFatura(String token, String caminho) {
+    return json.decode<Envio>(exigir(enviar(token, caminho, false), 200, "envio de " + caminho))
+}
+
+Resposta confirmar(String token, String documentId, String periodo) {
+    return chamar("POST", "/api/intents/dispatch", token, "{\"intent\":\"CONFIRMAR_IMPORTACAO\",\"parameters\":{\"documentId\":\"" + documentId + "\",\"period\":\"" + periodo + "\"}}")
+}
+
+RespostaChat conversar(String token, String mensagem, String documentId) {
+    var corpo = "{\"message\":\"" + mensagem + "\""
+    if (documentId != "") {
+        corpo += ",\"documentId\":\"" + documentId + "\""
+    }
+    return json.decode<RespostaChat>(exigir(chamar("POST", "/api/chat/message", token, corpo + "}"), 200, "chat '" + mensagem + "'"))
+}
+
+List<Transacao> transacoes(String token) {
+    return json.decode<List<Transacao>>(exigir(chamar("GET", "/api/transactions", token, ""), 200, "transações"))
+}
+
+List<Caixinha> caixinhas(String token) {
+    return json.decode<List<Caixinha>>(exigir(chamar("GET", "/api/envelopes", token, ""), 200, "caixinhas"))
+}
+
+Painel painel(String token, String mes) {
+    return json.decode<Painel>(exigir(chamar("GET", "/api/dashboard/calculated?period=month&month=" + mes, token, ""), 200, "dashboard"))
+}
+
+// A API devolve reais em Double; a comparação é sempre em centavos.
+Long centavos(Double reais) {
+    return math.roundTo(reais * 100.0, 0) as Long
+}
+
+Long somaTransacoes(List<Transacao> lista) {
+    var soma: Long = 0
+    for (var t in lista) {
+        soma = soma + centavos(t.value())
+    }
+    return soma
+}
+
+Long somaCaixinhas(List<Caixinha> lista) {
+    var soma: Long = 0
+    for (var c in lista) {
+        soma = soma + centavos(c.currentSpent())
+    }
+    return soma
+}

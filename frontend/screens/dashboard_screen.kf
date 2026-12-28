@@ -8,6 +8,8 @@ import core.format
 import core.dashboard_api
 import components.topbar
 import components.form_widgets
+import components.icons
+import components.nav_bar
 
 // =============================================================================
 // Tela 9 Dashboard (B2 — fidelidade Desktop + Mobile e donut interativo)
@@ -26,8 +28,8 @@ Style dashTabCss()            = themed(Style("outline: none; background: transpa
 Style dashTabActiveCss()      = themed(Style("outline: none; background: #2563EB; color: #FFFFFF; border: none; border-radius: 8; padding: 8px 16px; font-size: 0.9375rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: #00D4FF; color: #06121C; border: none; border-radius: 8; padding: 8px 16px; font-size: 0.9375rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style dashTabMobileCss()      = themed(Style("outline: none; background: transparent; color: #6B7280; border: none; border-radius: 8; padding: 7px 10px; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: transparent; color: #7B8EAD; border: none; border-radius: 8; padding: 7px 10px; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style dashTabActiveMobileCss() = themed(Style("outline: none; background: #2563EB; color: #FFFFFF; border: none; border-radius: 8; padding: 7px 10px; font-size: 0.8125rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: #00D4FF; color: #06121C; border: none; border-radius: 8; padding: 7px 10px; font-size: 0.8125rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style chartPreferencePanelCss() = themed(Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8; padding: 8; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 10"), Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8; padding: 8; background: #111827; border: 1px solid rgba(255,255,255,.12); border-radius: 10"))
-Style chartPreferenceButtonCss() = themed(Style("outline: none; background: #FFFFFF; color: #2563EB; border: 1px solid #D1D5DB; border-radius: 8; padding: 8px 12px; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: #111827; color: #00D4FF; border: 1px solid rgba(255,255,255,.16); border-radius: 8; padding: 8px 12px; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style chartPreferencePanelCss() = themed(Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8; padding: 8; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 10"), Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8; padding: 8; background: #12162A; border: 1px solid rgba(255,255,255,.12); border-radius: 10"))
+Style chartPreferenceButtonCss() = themed(Style("outline: none; background: #FFFFFF; color: #2563EB; border: 1px solid #E5E7EB; border-radius: 8; padding: 8px 12px; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: #12162A; color: #00D4FF; border: 1px solid rgba(255,255,255,.16); border-radius: 8; padding: 8px 12px; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 
 // ---- Grids & cards ----------------------------------------------------------
 Style dashGridG3Css()         = Style("display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: stretch; gap: 12; width: 100%; flex-shrink: 0")
@@ -121,12 +123,12 @@ Style barChartGridCss() = Style("display: flex; flex-direction: row; flex-wrap: 
 Style barColCss() = Style("display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 170; width: 32%; min-width: 0; flex-shrink: 1; background: transparent; padding: 0; box-sizing: border-box")
 Style barPillarBoxCss() = Style("display: flex; flex-direction: column; justify-content: flex-end; align-items: center; width: 100%; height: 160; background: transparent; padding: 0")
 Style barSpacerCss()         = Style("width: 100%; background: transparent; padding: 0; min-height: 0")
-Style barPillarAccentCss() = Style("width: 82%; border-radius: 8 8 0 0; background: linear-gradient(180deg, #00D4FF, #0066FF); min-height: 8; padding: 0")
-Style barPillarDesCss() = Style("width: 82%; border-radius: 8 8 0 0; background: linear-gradient(180deg, #0066FF, #0033AA); min-height: 8; padding: 0")
-Style barPillarSuccessCss() = Style("width: 82%; border-radius: 8 8 0 0; background: linear-gradient(180deg, #00E5A0, #009966); min-height: 8; padding: 0")
-Style barPillarWarningCss() = Style("width: 82%; border-radius: 8 8 0 0; background: linear-gradient(180deg, #FFB800, #CC8800); min-height: 8; padding: 0")
+Style barPillarAccentCss() = themed(Style("width: 82%; border-radius: 8 8 0 0; background: #2563EB; min-height: 8; padding: 0"), Style("width: 82%; border-radius: 8 8 0 0; background: linear-gradient(180deg, #00D4FF, #0066FF); min-height: 8; padding: 0"))
+Style barPillarDesCss() = themed(Style("width: 82%; border-radius: 8 8 0 0; background: #7C3AED; min-height: 8; padding: 0"), Style("width: 82%; border-radius: 8 8 0 0; background: #0066FF; min-height: 8; padding: 0"))
+Style barPillarSuccessCss() = themed(Style("width: 82%; border-radius: 8 8 0 0; background: #10B981; min-height: 8; padding: 0"), Style("width: 82%; border-radius: 8 8 0 0; background: #00E5A0; min-height: 8; padding: 0"))
+Style barPillarWarningCss() = themed(Style("width: 82%; border-radius: 8 8 0 0; background: #F59E0B; min-height: 8; padding: 0"), Style("width: 82%; border-radius: 8 8 0 0; background: #FFB800; min-height: 8; padding: 0"))
 Style barValLabelCss()       = themed(Style("color: #1A1D2E; font-size: 0.875rem; font-weight: 700; margin: 4px 0 0 0; text-align: center; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #F0F0F0; font-size: 0.875rem; font-weight: 700; margin: 4px 0 0 0; text-align: center; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style barNameLabelCss()      = themed(Style("color: #1A1D2E; font-size: 0.8125rem; font-weight: 600; text-align: center; margin: 2px 0 0 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #B8BCC4; font-size: 0.8125rem; font-weight: 600; text-align: center; margin: 2px 0 0 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style barNameLabelCss()      = themed(Style("color: #1A1D2E; font-size: 0.8125rem; font-weight: 600; text-align: center; margin: 2px 0 0 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #F0F0F0; font-size: 0.8125rem; font-weight: 600; text-align: center; margin: 2px 0 0 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style barPctLabelCss()       = themed(Style("color: #6B7280; font-size: 0.75rem; font-weight: 500; text-align: center; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.75rem; font-weight: 500; text-align: center; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style barNamesRowCss()       = Style("display: flex; flex-direction: row; flex-wrap: nowrap; justify-content: space-around; align-items: flex-start; width: 100%; gap: 4; padding-top: 6; box-sizing: border-box; background: transparent")
 
@@ -189,25 +191,43 @@ Style donutPctCss(Int i) {
 // ---------------------------------------------------------------- carga
 
 loadDashboard(Window w) {
+    val token = SessionState.token
     try {
-        DashState.raw = fetchDashboard(DashState.period)
-        if (DashState.period == "year") {
-            DashState.yearRaw = fetchYearDashboard()
+        var revision = -1
+        var period = ""
+        // Refaz a busca se os dados ou o período mudaram enquanto ela corria.
+        while (SessionState.token == token && (revision != AppState.dataRevision || period != DashState.period)) {
+            revision = AppState.dataRevision
+            period = DashState.period
+            val raw = fetchDashboard(period)
+            if (SessionState.token == token) {
+                var yearRaw = ""
+                if (period == "year") {
+                    yearRaw = fetchYearDashboard()
+                }
+                if (SessionState.token == token) {
+                    DashState.raw = raw
+                    DashState.yearRaw = yearRaw
+                }
+            }
         }
-        AppState.loadError = ""
+        if (SessionState.token == token) {
+            DashState.loadedFor = token
+            AppState.loadError = ""
+        }
     } catch (String e) {
-        DashState.raw = ""
-        DashState.yearRaw = ""
-        AppState.loadError = e
+        if (SessionState.token == token) {
+            DashState.raw = ""
+            DashState.yearRaw = ""
+            AppState.loadError = e
+        }
+    }
+    if (SessionState.token != token) {
+        return
     }
     DashState.loaded = true
     DashState.fresh = true
     AppState.loading = false
-    if (SessionState.token == "") {
-        AppState.formError = AppState.loadError
-        navigateTo(w, "login")
-        return
-    }
     if (AppState.currentScreen == "dashboard") {
         mountScreen(w)
     }
@@ -358,7 +378,7 @@ View chartTypeButton(Window w, String label, String kind) {
 // Botão "Personalizar gráficos" + painel de opções. Vive no cabeçalho do card
 // "Prévia do Modelo de Economia" (aba Mês); se o card estiver oculto, aparece
 // sozinho no lugar dele para o usuário poder reexibi-lo.
-Style chartPreferenceCompactCss() = themed(Style("outline: none; flex-shrink: 0; align-self: flex-start; white-space: nowrap; min-height: 36; background: #FFFFFF; color: #2563EB; border: 1px solid #D1D5DB; border-radius: 8; padding: 6px 10px; font-size: 0.75rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; flex-shrink: 0; align-self: flex-start; white-space: nowrap; min-height: 36; background: #111827; color: #00D4FF; border: 1px solid rgba(255,255,255,.16); border-radius: 8; padding: 6px 10px; font-size: 0.75rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style chartPreferenceCompactCss() = themed(Style("outline: none; flex-shrink: 0; align-self: flex-start; white-space: nowrap; min-height: 36; background: #FFFFFF; color: #2563EB; border: 1px solid #E5E7EB; border-radius: 8; padding: 6px 10px; font-size: 0.75rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; flex-shrink: 0; align-self: flex-start; white-space: nowrap; min-height: 36; background: #12162A; color: #00D4FF; border: 1px solid rgba(255,255,255,.16); border-radius: 8; padding: 6px 10px; font-size: 0.75rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 
 View chartPreferenceButton(Window w) {
     var label = "Personalizar gráficos"
@@ -995,7 +1015,7 @@ View yearCategoryChart(DashboardResponse d) {
             var track = Row(listOf(bar))
             track.setStyle(Style("height: 10; width: 100%; border-radius: 5; background: rgba(255,255,255,.08); overflow: hidden"))
             var details = Column(listOf(
-                idLabel(item.category, "year-category-name-" + i, txNameCss()),
+                idLabel(categoryLabel(item.category), "year-category-name-" + i, txNameCss()),
                 track))
             details.setStyle(Style("display: flex; flex-direction: column; flex: 1 1 auto; gap: 6; min-width: 0"))
             var row = Row(listOf(details, idLabel(brl(item.total), "year-category-value-" + i, txValueCss())))
@@ -1109,11 +1129,12 @@ Style yearRowCss()            = Style("display: flex; flex-direction: column; ga
 Style yearDocRowCss()         = Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10; width: 100%; padding: 8px 0")
 Style yearMonthNameCss()      = themed(Style("color: #1A1D2E; font-size: 0.8125rem; font-weight: 600; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #F0F0F0; font-size: 0.8125rem; font-weight: 600; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style yearMutedCss()          = themed(Style("color: #6B7280; font-size: 0.8125rem; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.8125rem; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style yearTrackCss()          = themed(Style("display: flex; flex-direction: row; height: 10; width: 100%; border-radius: 5; background: #E5E7EB; overflow: hidden"), Style("display: flex; flex-direction: row; height: 10; width: 100%; border-radius: 5; background: rgba(255,255,255,.08); overflow: hidden"))
+Style yearTrackCss()          = themed(Style("display: flex; flex-direction: row; flex-wrap: nowrap; gap: 0; height: 10; width: 100%; border-radius: 5; background: #E5E7EB; overflow: hidden"), Style("display: flex; flex-direction: row; flex-wrap: nowrap; gap: 0; height: 10; width: 100%; border-radius: 5; background: rgba(255,255,255,.08); overflow: hidden"))
 Style yearFillCss()           = themed(Style("height: 10; border-radius: 5; background: #2563EB; min-width: 0"), Style("height: 10; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF); min-width: 0"))
-Style yearFillTopCss()        = themed(Style("height: 10; border-radius: 5; background: #10B981; min-width: 0"), Style("height: 10; border-radius: 5; background: linear-gradient(90deg, #00E5A0, #009966); min-width: 0"))
-Style yearChipCss()           = themed(Style("color: #92400E; background: rgba(245,158,11,.12); font-size: 0.6875rem; font-weight: 700; padding: 3px 8px; border-radius: 999; margin: 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #FFB800; background: rgba(255,184,0,.12); font-size: 0.6875rem; font-weight: 700; padding: 3px 8px; border-radius: 999; margin: 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style yearFillTopCss()        = themed(Style("height: 10; border-radius: 5; background: #10B981; min-width: 0"), Style("height: 10; border-radius: 5; background: #00E5A0; min-width: 0"))
+Style yearChipCss()           = themed(Style("color: #1A1D2E; background: rgba(245,158,11,.12); font-size: 0.6875rem; font-weight: 700; padding: 3px 8px; border-radius: 999; margin: 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #FFB800; background: rgba(255,184,0,.12); font-size: 0.6875rem; font-weight: 700; padding: 3px 8px; border-radius: 999; margin: 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style yearTipCss()            = themed(Style("display: flex; flex-direction: column; gap: 4; padding: 12; border-radius: 10; background: rgba(37,99,235,.06); box-sizing: border-box; width: 100%"), Style("display: flex; flex-direction: column; gap: 4; padding: 12; border-radius: 10; background: rgba(0,212,255,.06); box-sizing: border-box; width: 100%"))
+Style yearTipRowCss()         = Style("display: flex; flex-direction: row; flex-wrap: nowrap; align-items: flex-start; gap: 8; width: 100%")
 Style yearCtaCss()            = themed(Style("outline: none; min-height: 44; background: #2563EB; color: #FFFFFF; border: none; border-radius: 10; padding: 10px 18px; align-self: flex-start; font-size: 0.875rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; min-height: 44; background: #00D4FF; color: #06121C; border: none; border-radius: 10; padding: 10px 18px; align-self: flex-start; font-size: 0.875rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 
 String countText(Int n, String one, String many) {
@@ -1302,7 +1323,9 @@ View yearDocumentsCard(YearDashboard y, String year) {
         outside.add(idLabel("Transferências entre suas contas: " + brl(f.internalTransfersTotal) + " (" + countText(f.internalTransfersCount, "operação", "operações") + ")", "year-flows-internal", tileSubCss()))
     }
     if (outside.size > 1) {
-        outside.add(idLabel("💡 Pagar a fatura não é um gasto novo: as compras já foram contadas quando aconteceram. Separar evita contar o mesmo dinheiro duas vezes.", "year-flows-tip", distExplainLineCss()))
+        var tipRow = Row(listOf(icon("pulse", 16, "accent"), idLabel("Pagar a fatura não é um gasto novo: as compras já foram contadas quando aconteceram. Separar evita contar o mesmo dinheiro duas vezes.", "year-flows-tip", distExplainLineCss())))
+        tipRow.setStyle(yearTipRowCss())
+        outside.add(tipRow)
         var tip = Column(outside)
         tip.setId("year-flows")
         tip.setStyle(yearTipCss())
@@ -1349,6 +1372,12 @@ List<View> yearSections(Window w) {
 // ---------------------------------------------------------------- tela
 
 View dashboardScreen(Window w) {
+    if (DashState.loadedFor != "" && DashState.loadedFor != SessionState.token) {
+        resetDashboardState()
+    } else if (DashState.loadedFor != SessionState.token) {
+        DashState.raw = ""
+        DashState.yearRaw = ""
+    }
     if (DashState.fresh && DashState.loaded) {
         DashState.fresh = false
     } else {
@@ -1372,6 +1401,7 @@ View dashboardScreen(Window w) {
         if (DashState.period != "year") {
             items.add(tiles(d))
         }
+        items.add(tabShortcuts(w, listOf("chat", "envelopes")))
         if (DashState.period == "week") {
             items.add(spendingCalendar(d))
         } else if (DashState.period == "year") {

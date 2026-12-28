@@ -38,10 +38,14 @@ record EnvelopeOverview(String id, String categoryName, String? bucket, Double l
 // Status da caixinha pelo gasto do mes (docs/AI_FINANCIAL_COACH_GUIDELINE.md, secao 3):
 // abaixo de 80% = Em dia; de 80% a 100% = Alerta; acima de 100% = Estourada.
 String envelopeStatus(Long spentCents, Long limitCents) {
+    // Limite 0 = sem limite definido: nao ha o que estourar.
+    if (limitCents <= 0) {
+        return "EM_DIA"
+    }
     if (spentCents > limitCents) {
         return "ESTOURADA"
     }
-    if (limitCents > 0 && spentCents * 100 >= limitCents * 80) {
+    if (spentCents * 100 >= limitCents * 80) {
         return "ALERTA"
     }
     return "EM_DIA"

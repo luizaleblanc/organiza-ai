@@ -109,11 +109,20 @@ View notifItem(NotificationItem n) {
 }
 
 loadNotifications(Window w) {
+    val token = SessionState.token
     try {
-        NotifState.raw = fetchNotificationsRaw()
-        AppState.loadError = ""
+        val raw = fetchNotificationsRaw()
+        if (SessionState.token == token) {
+            NotifState.raw = raw
+            AppState.loadError = ""
+        }
     } catch (String e) {
-        AppState.loadError = e
+        if (SessionState.token == token) {
+            AppState.loadError = e
+        }
+    }
+    if (SessionState.token != token) {
+        return
     }
     AppState.loading = false
     NotifState.loaded = true
@@ -123,12 +132,23 @@ loadNotifications(Window w) {
 }
 
 markAllReadAction(Window w) {
+    val token = SessionState.token
     try {
         markAllNotificationsRead()
-        NotifState.raw = fetchNotificationsRaw()
-        AppState.loadError = ""
+        if (SessionState.token == token) {
+            val raw = fetchNotificationsRaw()
+            if (SessionState.token == token) {
+                NotifState.raw = raw
+                AppState.loadError = ""
+            }
+        }
     } catch (String e) {
-        AppState.loadError = e
+        if (SessionState.token == token) {
+            AppState.loadError = e
+        }
+    }
+    if (SessionState.token != token) {
+        return
     }
     mountScreen(w)
 }

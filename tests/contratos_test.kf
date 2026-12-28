@@ -1,0 +1,185 @@
+// Contratos da rodada de faturas: C1 (quatro ações), C2 (leitor determinístico, sem data de vencimento) e
+// C3 (gasto avulso: a caixinha é sugerida e a pessoa decide). Uso, na raiz do repositório e com o servidor no ar:
+//   BASE_URL=http://localhost:8000 kof test tests/contratos_test.kf
+import apoio.Cliente
+
+String tipoDoCartao(RespostaChat r) {
+    var c = r.interaction()
+    if (c != null) {
+        return c.type()
+    }
+    return "sem cartão"
+}
+
+String opcoes(RespostaChat r) {
+    var c = r.interaction()
+    if (c != null) {
+        return c.options().map((o: Opcao) -> o.id() + "=" + o.label()).join(", ")
+    }
+    return "sem cartão"
+}
+
+// Tudo o que a leitura devolve, na ordem, sem os ids (que mudam por conta).
+String leituraSemIds(Envio e) {
+    return json.encode(e.review()).replace(e.documentId(), "DOC")
+}
+
+// Sem dia/mês numérico nem mês por extenso na resposta.
+Bool trazData(String texto) {
+    if (texto.toLowerCase().replace("\n", " ").matches(".*[0-9]{1,2}[/-][0-9]{1,2}.*")) {
+        return true
+    }
+    return listOf("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro").any((m: String) -> texto.toLowerCase().contains(m))
+}
+
+// PDF mínimo de uma página, uma linha de texto por item.
+String pdfDeLinhas(List<String> linhas) {
+    var conteudo = "BT\n/F1 12 Tf\n"
+    for (var l in linhas) {
+        conteudo += "(" + l + ") Tj T*\n"
+    }
+    conteudo += "ET"
+    return "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n4 0 obj << /Length " + conteudo.length + " >>\nstream\n" + conteudo + "\nendstream\nendobj\n%%EOF"
+}
+
+test "C1: quatro ações depois da leitura" {
+    var antes = Placar.falhou
+    var token = novaConta("acoes")
+    var doc = lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf").documentId()
+    var inicial = conversar(token, "Fatura enviada", doc)
+    conferir("C1-01 ids, textos e ordem", "opt_understand_expenses=Entender meus gastos, opt_organize_caixinhas=Organizar meus gastos, opt_view_expenses=Entender como gastei nesse período, opt_review_movements=Revisar movimentações", opcoes(inicial))
+    var organizar = tipoDoCartao(conversar(token, "Organizar caixinhas", doc))
+    var ver = tipoDoCartao(conversar(token, "Ver meus gastos", doc))
+    conferir("C1-02 textos antigos ainda respondem", "true true", (organizar != "sem cartão" && organizar != "SINGLE_ACTION") + " " + (ver != "sem cartão" && ver != "SINGLE_ACTION"))
+    conferir("C1-03 'Organizar meus gastos nas caixinhas' (antigo)", organizar, tipoDoCartao(conversar(token, "Organizar meus gastos nas caixinhas", doc)))
+    conferir("C1-04 'Organizar meus gastos' faz o mesmo que o antigo", organizar, tipoDoCartao(conversar(token, "Organizar meus gastos", doc)))
+    var periodo = tipoDoCartao(conversar(token, "Entender como gastei nesse período", doc))
+    conferir("C1-05 'Entender como gastei nesse período' mostra os gastos, não o resumo inicial", "true", "" + (periodo != "sem cartão" && periodo != "SINGLE_ACTION"))
+    conferir("C1-06 'Entender meus gastos' não repete o resumo inicial", "false", "" + (conversar(token, "Entender meus gastos", doc).reply() == inicial.reply()))
+    conferir("C1-07 'Revisar movimentações' não repete o resumo inicial", "false", "" + (conversar(token, "Revisar movimentações", doc).reply() == inicial.reply()))
+    conferir("C1-08 nenhuma ação grava sem confirmar", "0", "" + transacoes(token).size)
+    fechar(antes)
+}
+
+void conferirSemData(String id, String token, String pergunta, String doc) {
+    var r = conversar(token, pergunta, doc)
+    conferirContem(id + " '" + pergunta + "': diz que não tem", "não tenho essa informação", r.reply())
+    conferir(id + " sem data na resposta", "false", "" + trazData(r.reply()))
+    conferir(id + " sem o resumo da fatura", "false", "" + (r.reply().contains("Consegui organizar") || tipoDoCartao(r) == "SINGLE_ACTION"))
+}
+
+test "C2: vencimento e fechamento não são informados" {
+    var antes = Placar.falhou
+    var token = novaConta("vencimento")
+    var fatura = lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf")
+    conferir("C2-01 leitura não guarda as datas da fatura", "false", "" + (leituraSemIds(fatura).contains("10/12") || leituraSemIds(fatura).contains("03/12")))
+    conferirSemData("C2-02", token, "qual o vencimento dessa fatura?", fatura.documentId())
+    conferirSemData("C2-03", token, "quando fecha essa fatura?", fatura.documentId())
+    var extrato = lerFatura(token, "extrato-neon/extrato-neon-nov2026.pdf")
+    conferirSemData("C2-04", token, "qual o vencimento dessa fatura?", extrato.documentId())
+    conferir("C2-05 perguntar não grava nada", "0 0", transacoes(token).size + " " + caixinhas(token).size)
+    conferir("C2-06 fatura continua em revisão", "EM_REVISAO", lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf").status())
+    fechar(antes)
+}
+
+test "C2: o mesmo arquivo dá sempre a mesma leitura" {
+    var antes = Placar.falhou
+    var a = novaConta("igual-a")
+    var b = novaConta("igual-b")
+    for (var pdf in listOf("fatura-exemplo/fatura-exemplo-nov2026.pdf", "fatura-nubank/fatura-nubank-jan2026.pdf", "extrato-neon/extrato-neon-nov2026.pdf")) {
+        var primeira = lerFatura(a, pdf)
+        var segunda = lerFatura(b, pdf)
+        // Compara a resposta inteira da API, com todos os campos; só o id do documento muda entre contas.
+        var brutaA = exigir(chamar("GET", "/api/documents/" + primeira.documentId() + "/review", a, ""), 200, "revisão").replace(primeira.documentId(), "DOC")
+        var brutaB = exigir(chamar("GET", "/api/documents/" + segunda.documentId() + "/review", b, ""), 200, "revisão").replace(segunda.documentId(), "DOC")
+        var iguais = brutaA == brutaB && leituraSemIds(primeira) == leituraSemIds(segunda)
+        conferir("C2-07 " + pdf + " em duas contas", "igual, " + primeira.review().transactions().size + " lançamentos", (if (iguais) "igual, " else "diferente, ") + segunda.review().transactions().size + " lançamentos")
+        conferir("C2-08 " + pdf + " reenviado", "true", "" + (leituraSemIds(primeira) == leituraSemIds(lerFatura(a, pdf))))
+        if (!iguais) {
+            println("  conta A: " + brutaA)
+            println("  conta B: " + brutaB)
+        }
+    }
+    fechar(antes)
+}
+
+test "C2: linha não reconhecida não vira valor presumido" {
+    var antes = Placar.falhou
+    var token = novaConta("desconhecida")
+    var pdf = pdfDeLinhas(listOf("05/11/2026 Padaria Modelo 10,00", "06/11/2026 Zyx Qwerty 45,00", "07/11/2026 Mercado Borrado 1x,90"))
+    var envio = json.decode<Envio>(exigir(chamar("POST", "/api/documents/upload", token, corpoDeEnvio(encoding.base64Encode(pdf), "linhas.pdf", false)), 200, "envio"))
+    var rev = envio.review()
+    conferir("C2-09 só valores impressos por inteiro", "Padaria Modelo=1000, Zyx Qwerty=4500", rev.transactions().filter((l: Lancamento) -> l.amountMinor() != null).map((l: Lancamento) -> l.descriptionRaw() + "=" + l.amountMinor()).join(", "))
+    conferir("C2-10 estabelecimento desconhecido fica pendente", "NEEDS_REVIEW", rev.transactions().filter((l: Lancamento) -> l.descriptionRaw().contains("Zyx")).map((l: Lancamento) -> l.reviewStatus()).join(", "))
+    var citada = rev.warnings().any((w: String) -> w.contains("Borrado")) || rev.transactions().any((l: Lancamento) -> l.descriptionRaw().contains("Borrado"))
+    conferir("C2-11 linha com valor ilegível vira pendência ou aviso", "true", "" + citada)
+    confirmar(token, envio.documentId(), "2026-11")
+    conferir("C2-12 confirmar grava só o reconhecido", "Padaria Modelo=1000", transacoes(token).map((t: Transacao) -> t.description() + "=" + centavos(t.value())).join(", "))
+    fechar(antes)
+}
+
+// Conta nova, uma mensagem; devolve "centavos em Caixinha" de cada gasto gravado.
+String gastoAvulso(String mensagem) {
+    var token = novaConta("avulso")
+    conversar(token, mensagem, "")
+    return lancamentos(token)
+}
+
+String lancamentos(String token) {
+    var potes = caixinhas(token)
+    var saida = ""
+    for (var t in transacoes(token)) {
+        // filter, não find: no Kof 0.8.1 o find de record dá VerifyError ao ler um campo do resultado.
+        var dele = potes.filter((c: Caixinha) -> c.id() == t.envelopeId())
+        if (dele.size == 1) {
+            var pote = dele.get(0)
+            saida += centavos(t.value()) + " em " + pote.categoryName() + ", caixinha com " + centavos(pote.currentSpent()) + "; "
+        } else {
+            saida += centavos(t.value()) + " sem caixinha; "
+        }
+    }
+    if (saida == "") {
+        return "nada gravado"
+    }
+    return saida
+}
+
+// Gasto com valor exato: salvo sem caixinha, com o assunto, sem criar caixinha e com as opções certas.
+void conferirSugestao(String id, String token, String mensagem, String esperado, String botoes) {
+    var r = conversar(token, mensagem, "")
+    conferir(id + " " + mensagem, esperado, lancamentos(token))
+    conferir(id + " nenhuma caixinha antes da resposta", "0", "" + caixinhas(token).size)
+    conferir(id + " opções", botoes, opcoes(r))
+}
+
+String assuntos(String token) {
+    return transacoes(token).map((t: Transacao) -> t.description()).join(", ")
+}
+
+test "C3: a caixinha do gasto avulso é sugerida" {
+    var antes = Placar.falhou
+    var um = novaConta("sugestao")
+    conferirSugestao("C3-01", um, "gastei 30 reais em cafeteria", "3000 sem caixinha; ", "opt_box_new=Criar caixinha Cafeteria, opt_box_category=Usar Alimentação")
+    conferir("C3-01 assunto preservado", "cafeteria", assuntos(um))
+    conversar(um, "Usar Alimentação", "")
+    conferir("C3-01 respondido, vai para Alimentação", "3000 em Alimentação, caixinha com 3000; ", lancamentos(um))
+    var dois = novaConta("sugestao")
+    conferirSugestao("C3-02", dois, "gastei 20 reais", "2000 sem caixinha; ", "opt_box_category=Usar Outros")
+    conversar(dois, "Usar Outros", "")
+    conferir("C3-02 respondido, vai para Outros", "2000 em Outros, caixinha com 2000; ", lancamentos(dois))
+    var tres = novaConta("sugestao")
+    conferirSugestao("C3-03", tres, "gastei 45 no uber dia 10-12", "4500 sem caixinha; ", "opt_box_new=Criar caixinha Uber, opt_box_category=Usar Transporte")
+    conferir("C3-03 assunto preservado", "uber", assuntos(tres))
+    conferir("C3-04 valor aproximado não grava", "nada gravado", gastoAvulso("gastei uns 30 ou 40 no mercado"))
+    var token = novaConta("soma")
+    conversar(token, "gastei 30 reais em cafeteria", "")
+    conversar(token, "Usar Alimentação", "")
+    conversar(token, "gastei 12,50 na padaria", "")
+    conversar(token, "Usar Alimentação", "")
+    conferir("C3-05 segundo gasto soma na mesma caixinha", "Alimentação=4250", caixinhas(token).map((c: Caixinha) -> c.categoryName() + "=" + centavos(c.currentSpent())).join(", "))
+    fechar(antes)
+}
+
+test "resumo" {
+    resumoFinal()
+}

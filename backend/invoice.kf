@@ -133,6 +133,7 @@ record SimulationResult(
 )
 
 record IndexedLine(Int page, Int row, String text)
+record NubankStatement(String period, List<IndexedLine> lines)
 record ByteSpan(Int offset, Int len)
 record ParsedLineOutcome(CanonicalTransaction? tx, CanonicalTotal? total, String? warning, Bool ignoredInternal)
 record ClassificationMatch(String category, String rule, Double confidence, String reviewStatus)
@@ -2616,7 +2617,7 @@ Bool isPjMerchantName(String desc) {
     if (lower.matches(".*\\b[0-9]{2}\\.[0-9]{3}\\.[0-9]{3}\\b.*") || lower.matches(".*\\b(ltda|eireli|epp|mei|me|s/a|s\\.a)\\b.*")) {
         return true
     }
-    var wordMarkers = listOf("vivo", "claro", "uber", "stone", "lojas", "foods", "group", "brasil")
+    var wordMarkers = listOf("vivo", "claro", "uber", "stone", "lojas", "foods", "group", "brasil", "mercearia", "papelaria", "barbearia", "livraria", "cafeteria", "confeitaria", "sorveteria", "hamburgueria", "peixaria", "floricultura", "lavanderia", "oficina")
     for (var wm in wordMarkers) {
         if (hasWholeWord(lower, wm)) {
             return true
@@ -2694,10 +2695,10 @@ ClassificationMatch classifyTransactionEvidence(String descRaw, String kind) {
     if (lower.contains("faculdade") || hasWholeWord(lower, "curso") || hasWholeWord(lower, "cursos") || lower.contains("escola") || hasWholeWord(lower, "livro") || hasWholeWord(lower, "livros") || lower.contains("livraria") || lower.contains("educa") || lower.contains("mensalidade")) {
         return ClassificationMatch("EDUCATION", "MERCHANT_KEYWORD", 0.92, "CONFIRMED")
     }
-    if (lower.contains("distribuidora") || lower.contains("supermercado") || lower.contains("mercado") || lower.contains("hortifruti") || lower.contains("feira") || lower.contains("acougue") || lower.contains("açougue") || lower.contains("sacolao") || lower.contains("sacolão") || lower.contains("sendas") || lower.contains("parada 97") || lower.contains("atacad") || lower.contains("assaí") || lower.contains("assai")) {
+    if (lower.contains("distribuidora") || lower.contains("supermercado") || lower.contains("mercado") || lower.contains("hortifruti") || lower.contains("feira") || lower.contains("acougue") || lower.contains("açougue") || lower.contains("sacolao") || lower.contains("sacolão") || lower.contains("sendas") || lower.contains("parada 97") || lower.contains("atacad") || lower.contains("assaí") || lower.contains("assai") || hasWholeWord(lower, "mercearia")) {
         return ClassificationMatch("GROCERIES", "MERCHANT_KEYWORD", 0.92, "CONFIRMED")
     }
-    if (lower.contains("padaria") || lower.contains("almoco") || lower.contains("almoço") || lower.contains("restaurante") || lower.contains("lanche") || lower.contains("ifood") || lower.contains("jantar") || hasWholeWord(lower, "cafe") || hasWholeWord(lower, "café") || lower.contains("cafeteria") || lower.contains("comida") || hasWholeWord(lower, "food") || lower.contains("burger") || lower.contains("pizza") || lower.contains("denfer")) {
+    if (lower.contains("padaria") || lower.contains("almoco") || lower.contains("almoço") || lower.contains("restaurante") || lower.contains("lanche") || hasWholeWord(lower, "lanchonete") || lower.contains("ifood") || lower.contains("jantar") || hasWholeWord(lower, "cafe") || hasWholeWord(lower, "café") || lower.contains("cafeteria") || lower.contains("comida") || hasWholeWord(lower, "food") || lower.contains("burger") || lower.contains("pizza") || lower.contains("denfer")) {
         return ClassificationMatch("FOOD", "MERCHANT_KEYWORD", 0.92, "CONFIRMED")
     }
     if (lower.contains("farmacia") || lower.contains("farmácia") || lower.contains("drogaria") || lower.contains("drogasil") || lower.contains("remedio") || lower.contains("remédio") || lower.contains("medicamento") || hasWholeWord(lower, "raia")) {
@@ -3061,6 +3062,12 @@ ParsedLineOutcome analyzeIndexedLine(IndexedLine line, String documentId, Int tx
     var installment = extractInstallmentToken(descRaw)
     var txId = documentId + "_tx_" + txSeq
     var evidence = CanonicalEvidence(line.page(), line.row(), clipSnippet(norm), null)
+    // O sinal se perde em absMinor; guardamos na regra o pagamento de fatura impresso negativo
+    // (na fatura de cartao e o pagamento da fatura anterior, credito que se anula com o saldo anterior).
+    var rule = match.rule()
+    if (kind == "PAYMENT" && minor < 0) {
+        rule = negativeBillPaymentRule()
+    }
     var cTx = CanonicalTransaction(
         txId,
         documentId,
@@ -3073,7 +3080,7 @@ ParsedLineOutcome analyzeIndexedLine(IndexedLine line, String documentId, Int tx
         kind,
         installment,
         match.category(),
-        match.rule(),
+        rule,
         match.confidence(),
         evidence,
         match.reviewStatus()
@@ -3390,10 +3397,49 @@ List<TransactionOutput>? loadConfirmedOutputsFromReceipt(String userId, String r
                     out.add(transactionWithProvenanceToOutput(p))
                 }
             }
+            // Recibo cujos gastos nao existem mais nao vale como "ja confirmado":
+            // senao a fatura nunca mais seria gravada ("Guardei 0 lancamentos").
+            if (out.isEmpty()) {
+                return null
+            }
             return out
         }
     }
     return null
+}
+
+String UNREAD_LINE_PREFIX() = "LINE_NOT_READ: "
+
+// "1234.50", "1x,90", "45,00": parece valor, legível ou não.
+Bool looksLikeAmount(String token) {
+    var low = token.toLowerCase()
+    return low.matches("[-+]?(r\\$)?[0-9a-z]*([.,][0-9a-z]{3})*[.,][0-9a-z]{2}-?") && (low.matches("[-+]?(r\\$)?[0-9].*") || low.matches(".*[0-9]-?"))
+}
+
+// Linha com data e valor que nenhuma regra leu: vira aviso com página e linha, sem valor presumido. Total, saldo,
+// limite, cabeçalho e valor zero não entram. pendingDate/previous: data e descrição em células separadas.
+void warnUnreadLine(IndexedLine line, String pendingDate, String previous, List<String> warnings) {
+    var text = normalizeOcrText(line.text())
+    var rest = ""
+    var lead = extractLeadingDateWithSpan(text)
+    if (lead != null) {
+        rest = text.substring(lead.consumeChars()).trim()
+    } else if (pendingDate != "" && looksLikeAmount(text) && parseBrlMinor(text) == null) {
+        rest = previous + " " + text
+        text = pendingDate + " " + rest
+    }
+    var low = rest.toLowerCase()
+    // "Boleto vencimento 10/11 150,00" é lançamento; "Vencimento da fatura" não.
+    if (rest == "" || isTotalHeaderLine(rest) || low.contains("saldo") || low.contains("limite") || isIgnoredInvoiceLine(low.replace("vencimento", "")) || (low.contains("vencimento") && low.contains("fatura"))) {
+        return
+    }
+    for (var tok in rest.split(" ")) {
+        var minor = parseBrlMinor(tok)
+        if (looksLikeAmount(tok) && (minor == null || minor != 0)) {
+            warnings.add(UNREAD_LINE_PREFIX() + "Não consegui ler a linha " + line.row() + " da página " + line.page() + ": " + redactExtractedText(clipSnippet(text), "PIX_OUT", null))
+            return
+        }
+    }
 }
 
 ImportReview buildImportReview(String documentId, String sha256, String sourceType, List<IndexedLine> rawLines, List<String> warnings) {
@@ -3458,9 +3504,15 @@ ImportReview buildImportReview(String documentId, String sha256, String sourceTy
                     }
                     i = i + 2
                 } else {
+                    warnUnreadLine(line, "", "", warnings)
                     i = i + 1
                 }
             } else {
+                var previous = ""
+                if (i > 0) {
+                    previous = normalizeOcrText(consolidatedLines.get(i - 1).text())
+                }
+                warnUnreadLine(line, pendingDate, previous, warnings)
                 i = i + 1
             }
         }
@@ -3472,6 +3524,10 @@ ImportReview buildImportReview(String documentId, String sha256, String sourceTy
 
     // Reconciliacao matematica exata em centavos (Long) sem misturar entradas de renda com saidas.
     var debitSumMinor: Long = 0
+    // Pagamento de fatura impresso negativo: no extrato e saida real e entra no total; na fatura de
+    // cartao ele se anula com o "Saldo anterior" e fica fora do "Total da fatura". So ele entra na
+    // segunda tentativa abaixo ("pagamento recebido" positivo nunca, para nao mascarar entrada).
+    var billPaymentMinor: Long = 0
     var outflowCount = 0
     var inflowCount = 0
     var nonZeroCount = 0
@@ -3490,6 +3546,9 @@ ImportReview buildImportReview(String documentId, String sha256, String sourceTy
                     debitSumMinor = debitSumMinor - m
                 } else {
                     debitSumMinor = debitSumMinor + m
+                    if (isNegativeBillPayment(tx.kind(), tx.categoryRule())) {
+                        billPaymentMinor = billPaymentMinor + m
+                    }
                 }
             }
         }
@@ -3506,6 +3565,9 @@ ImportReview buildImportReview(String documentId, String sha256, String sourceTy
         var declared = totals.get(totals.size - 1)
         if (debitSumMinor == declared.amountMinor()) {
             reconciled = true
+        } else if (billPaymentMinor > 0 && debitSumMinor - billPaymentMinor == declared.amountMinor()) {
+            reconciled = true
+            warnings.add(billPaymentOutsideTotalCode() + ": pagamento da fatura anterior (" + formatBrl(billPaymentMinor) + ") fica fora do total da fatura e nao conta como gasto")
         } else {
             reconciled = false
             warnings.add("RECONCILIATION_FAILED: soma extraida (" + formatBrl(debitSumMinor) + ") diverge do total declarado (" + formatBrl(declared.amountMinor()) + ")")
@@ -3627,35 +3689,119 @@ String pickBestCountKey(Map<String, Int> counts) {
     return bestKey
 }
 
-String detectStatementPeriod(List<CanonicalTransaction> txs, List<IndexedLine> rawLines) {
-    var yearCounts: Map<String, Int> = mapOf()
-    var hasShortDateTx = false
+// Linha sobre outra fatura ou parcelas: as datas dela não são deste documento.
+Bool isOtherStatementLine(String low) {
+    return low.contains("próxim") || low.contains("proxim") || low.contains("anterior") || low.contains("parcel")
+}
 
-    for (var tx in txs) {
-        var txY = extractYearFromDateText(tx.date())
-        if (txY != null) {
-            yearCounts.put(txY, yearCounts.getOrDefault(txY, 0) + 1)
-        }
-        if (extractMonthFromDateText(tx.date()) != null) {
-            hasShortDateTx = true
+// Ano de "dd/mm" pelo período impresso ("dd/mm/aaaa a dd/mm/aaaa"): mês depois do fim do período é do ano
+// anterior (virada dez/jan). "" = sem período impresso, ou período de mais de 12 meses.
+String yearFromDeclaredRange(String range, String month) {
+    if (range.length() != 23) {
+        return ""
+    }
+    var fromYear = range.substring(6, 10).toInt()
+    var toYear = range.substring(19).toInt()
+    var span = (toYear * 12 + range.substring(16, 18).toInt()) - (fromYear * 12 + range.substring(3, 5).toInt())
+    if (span < 0 || span >= 12) {
+        return ""
+    }
+    if (month.compareTo(range.substring(16, 18)) > 0) {
+        return "" + (toYear - 1)
+    }
+    return "" + toYear
+}
+
+// Anos impressos antes do primeiro lançamento, fora vencimento, parcelas e outras faturas. Data do cabeçalho em
+// mês anterior ao dos lançamentos ("emissão 03/01/2026" com compras de dezembro) deixa dois anos possíveis.
+List<String> headerYears(List<CanonicalTransaction> txs, List<IndexedLine> rawLines, String month) {
+    var years: List<String> = listOf()
+    var firstPage = 1
+    var firstRow = 0
+    if (!txs.isEmpty()) {
+        var ev = txs.get(0).evidence()
+        var evPage = ev.page()
+        var evRow = ev.row()
+        if (evPage != null && evRow != null) {
+            firstPage = evPage
+            firstRow = evRow
         }
     }
-
+    var labelSkips = false
     for (var rl in rawLines) {
-        var clean = rl.text().replaceAll("[0-9.]+,[0-9]{2}", " ")
-        var spaced = clean.replace("/", " ").replace("-", " ").replace(".", " ").replace(",", " ").replace(":", " ").replace(";", " ").replace("(", " ").replace(")", " ").replaceAll("\\s+", " ").trim()
-        for (var tok in spaced.split(" ")) {
-            if (tok.matches("20[2-3][0-9]") && isValidDocYearInt(tok.toInt())) {
-                yearCounts.put(tok, yearCounts.getOrDefault(tok, 0) + 1)
+        var low = normalizeOcrText(rl.text()).toLowerCase()
+        var skips = isOtherStatementLine(low) || low.contains("vencimento") || low.contains("vence ")
+        var inHeader = rl.page() < firstPage || (rl.page() == firstPage && rl.row() < firstRow)
+        if (inHeader && !skips && !labelSkips) {
+            var prev = ""
+            for (var tok in low.replaceAll("[0-9.]+,[0-9]{2}", " ").replaceAll("[^\\p{L}0-9]+", " ").trim().split(" ")) {
+                if (tok.matches("20[2-3][0-9]") && isValidDocYearInt(tok.toInt())) {
+                    if (!years.contains(tok)) {
+                        years.add(tok)
+                    }
+                    var printedMonth = parsePtMonthName(prev)
+                    if (prev.matches("[01]?[0-9]")) {
+                        printedMonth = prev.toInt()
+                    }
+                    var yearBefore = "" + (tok.toInt() - 1)
+                    if (printedMonth > 0 && twoDigit(printedMonth).compareTo(month) < 0 && !years.contains(yearBefore)) {
+                        years.add(yearBefore)
+                    }
+                }
+                prev = tok
+            }
+        }
+        // Rótulo sozinho na célula ("Vencimento"): a data dele vem na próxima.
+        labelSkips = skips && !low.matches(".*[0-9].*")
+    }
+    return years
+}
+
+// Ano do mês da fatura: período impresso, depois datas completas dos lançamentos, depois o único ano do
+// cabeçalho. "" = nenhum ou mais de um possível: o app pergunta, não escolhe.
+String detectStatementYear(List<CanonicalTransaction> txs, List<IndexedLine> rawLines, String month) {
+    var printed = yearFromDeclaredRange(auditorFaturasDeclaredPeriod(rawLines), month)
+    if (printed != "") {
+        return printed
+    }
+    var sameMonth: List<String> = listOf()
+    var years: List<String> = listOf()
+    var hasJanuary = false
+    var hasDecember = false
+    for (var tx in txs) {
+        var y = extractYearFromDateText(tx.date())
+        var m = extractMonthFromDateText(tx.date())
+        if (m != null) {
+            hasJanuary = hasJanuary || m == "01"
+            hasDecember = hasDecember || m == "12"
+            if (y != null) {
+                if (!years.contains(y)) {
+                    years.add(y)
+                }
+                if (m == month && !sameMonth.contains(y)) {
+                    sameMonth.add(y)
+                }
             }
         }
     }
-
-    var detectedYear = pickBestCountKey(yearCounts)
-    if (detectedYear == "" && hasShortDateTx) {
-        detectedYear = localTodayIso().substring(0, 4)
+    if (sameMonth.size == 1) {
+        return sameMonth.get(0)
     }
+    if (sameMonth.size > 1 || (hasJanuary && hasDecember)) {
+        return ""
+    }
+    for (var y in headerYears(txs, rawLines, month)) {
+        if (!years.contains(y)) {
+            years.add(y)
+        }
+    }
+    if (years.size == 1) {
+        return years.get(0)
+    }
+    return ""
+}
 
+String detectStatementPeriod(List<CanonicalTransaction> txs, List<IndexedLine> rawLines) {
     var primaryMonthCounts: Map<String, Int> = mapOf()
     var allMonthCounts: Map<String, Int> = mapOf()
     for (var tx in txs) {
@@ -3674,27 +3820,34 @@ String detectStatementPeriod(List<CanonicalTransaction> txs, List<IndexedLine> r
     }
 
     if (detectedMonth == "") {
+        var found = ""
         for (var rl in rawLines) {
             var lineText = normalizeOcrText(rl.text())
-            var parsedFromText = parsePeriodParam(lineText)
-            if (parsedFromText != "") {
-                return parsedFromText
-            }
             var low = lineText.toLowerCase()
-            if (low.contains("vencimento") || low.contains("periodo") || low.contains("período") || low.contains("referencia") || low.contains("referência") || low.contains("fatura") || low.contains("extrato")) {
-                for (var tok in lineText.split(" ")) {
-                    var ty = extractYearFromDateText(tok)
-                    var tm = extractMonthFromDateText(tok)
-                    if (ty != null && tm != null) {
-                        return ty + "-" + tm
+            if (!isOtherStatementLine(low) && !low.contains("vencimento") && !low.contains("vence ")) {
+                var linePeriod = parsePeriodParam(lineText)
+                if (linePeriod == "" && (low.contains("periodo") || low.contains("período") || low.contains("referencia") || low.contains("referência") || low.contains("fatura") || low.contains("extrato"))) {
+                    for (var tok in lineText.split(" ")) {
+                        var ty = extractYearFromDateText(tok)
+                        var tm = extractMonthFromDateText(tok)
+                        if (linePeriod == "" && ty != null && tm != null) {
+                            linePeriod = ty + "-" + tm
+                        }
                     }
+                }
+                if (linePeriod != "" && found != "" && linePeriod != found) {
+                    return ""
+                }
+                if (linePeriod != "") {
+                    found = linePeriod
                 }
             }
         }
-        return ""
+        return found
     }
 
-    if (detectedYear != "" && detectedMonth != "") {
+    var detectedYear = detectStatementYear(txs, rawLines, detectedMonth)
+    if (detectedYear != "") {
         return detectedYear + "-" + detectedMonth
     }
     return ""
@@ -3702,6 +3855,125 @@ String detectStatementPeriod(List<CanonicalTransaction> txs, List<IndexedLine> r
 
 String detectStatementPeriod(List<CanonicalTransaction> txs) {
     return detectStatementPeriod(txs, listOf())
+}
+
+// ---------------------------------------------------------
+// Fatura do Nubank (PDF)
+// O texto sai em celulas soltas: "08 OUT", "•••• 1234", "Loja X", "R$ 49,90". O leitor generico cola qualquer
+// texto no valor seguinte e contava limite, pagamento minimo e simulacoes como gasto. Aqui so a secao
+// "TRANSACOES" vira lancamento, uma linha "dd/mm/aaaa descricao valor" por bloco de data.
+// null = nao e fatura do Nubank (ou formato desconhecido): segue o leitor generico.
+// ---------------------------------------------------------
+NubankStatement? readNubankStatement(List<IndexedLine> rawLines) {
+    var isNubank = false
+    var due = ""
+    for (var l in rawLines) {
+        var low = normalizeOcrText(l.text()).toLowerCase()
+        if (low.contains("nubank") || low.contains("nu pagamentos")) {
+            isNubank = true
+        }
+        if (due == "" && (low.startsWith("fatura ") || low.startsWith("data de vencimento: "))) {
+            var dueDate = normalizeStandaloneDateLine(low.replace("data de vencimento: ", "").replace("fatura ", ""))
+            if (dueDate != null && dueDate.length() == 10) {
+                due = dueDate
+            }
+        }
+    }
+    if (!isNubank || due == "") {
+        return null
+    }
+
+    var out: List<IndexedLine> = listOf()
+    var zero: Long = 0
+    var declared: Long = 0
+    var declaredSeen = false
+    var inTransactions = false
+    var found = 0
+    var date = ""
+    var desc = ""
+    var prev = ""
+    for (var l in rawLines) {
+        var text = normalizeOcrText(l.text()).replace("−", "-")
+        var low = text.toLowerCase()
+        var isAmount = text.contains("R$") && isStandaloneAmountCell(text)
+        if (low.startsWith("transações") || low.startsWith("transacoes")) {
+            inTransactions = true
+            date = ""
+        } else if (!inTransactions) {
+            // Resumo: so interessa o total das compras, para conferir a soma no fim.
+            if (isAmount && (prev.startsWith("total de compras") || prev.startsWith("outros lançamentos"))) {
+                var part = parseBrlMinor(normalizeAmountTokenForLine(text))
+                if (part != null) {
+                    declared = declared + part
+                    declaredSeen = true
+                }
+            }
+        } else {
+            var day = normalizeStandaloneDateLine(text)
+            var range = low.split(" ")
+            if (range.size == 6 && range[0] == "de" && range[3] == "a") {
+                var from = normalizeStandaloneDateLine(range[1] + " " + range[2])
+                var to = normalizeStandaloneDateLine(range[4] + " " + range[5])
+                if (from != null && to != null && found == 0) {
+                    out.add(IndexedLine(l.page(), l.row(), "Período " + nubankFullDate(from, due) + " a " + nubankFullDate(to, due)))
+                }
+            } else if (day != null && day.length() == 5) {
+                date = nubankFullDate(day, due)
+                desc = ""
+            } else if (date != "" && desc == "") {
+                // Tira o final do cartao ("•••• 1234"); sozinho na linha, o nome vem na proxima.
+                desc = text.replaceAll("^[^\\p{L}0-9]{2,}\\s*[0-9]{4}\\s*", "").trim()
+            } else if (date != "" && isAmount) {
+                var amount = normalizeAmountTokenForLine(text)
+                var descLow = desc.toLowerCase()
+                // Pagamento da fatura passada: nome que o resto do app ja reconhece e deixa fora do total.
+                if (descLow.startsWith("pagamento em ") && amount.startsWith("-")) {
+                    desc = "Pagamento recebido"
+                }
+                // "Saldo restante da fatura anterior" entra e sai com o mesmo valor: nao e compra.
+                if (!descLow.startsWith("saldo restante")) {
+                    out.add(IndexedLine(l.page(), l.row(), date + " " + desc + " " + amount))
+                    found = found + 1
+                }
+                date = ""
+                desc = ""
+            }
+        }
+        prev = low
+    }
+    if (found == 0) {
+        return null
+    }
+    if (declaredSeen && declared > zero) {
+        out.add(IndexedLine(1, 1, "Total da fatura " + formatBrl(declared)))
+    }
+    return NubankStatement(due.substring(6) + "-" + due.substring(3, 5), out)
+}
+
+// A fatura imprime so "28 DEZ". O ano vem do vencimento: mes maior que o do vencimento e do ano anterior.
+String nubankFullDate(String dayMonth, String due) {
+    var year = due.substring(6).toInt()
+    if (dayMonth.substring(3).compareTo(due.substring(3, 5)) > 0) {
+        year = year - 1
+    }
+    return dayMonth + "/" + year
+}
+
+// Período impresso que vira o ano: "28/12" e "02/01" recebem cada um o seu ano. Nos demais casos a data fica como
+// foi impressa e o ano vem do período da fatura.
+ImportReview datesInDeclaredYear(ImportReview rev, String range) {
+    var txs: List<CanonicalTransaction> = listOf()
+    for (var tx in rev.transactions()) {
+        var date = tx.date()
+        if (date != null && date.matches("[0-9]{2}/[0-9]{2}")) {
+            var year = yearFromDeclaredRange(range, date.substring(3))
+            if (year != "" && (year != range.substring(19) || range.substring(6, 10) != range.substring(19))) {
+                date = date + "/" + year
+            }
+        }
+        txs.add(CanonicalTransaction(tx.id(), tx.documentId(), date, tx.descriptionRaw(), tx.descriptionNormalized(), tx.amountMinor(), tx.currency(), tx.direction(), tx.kind(), tx.installment(), tx.category(), tx.categoryRule(), tx.confidence(), tx.evidence(), tx.reviewStatus()))
+    }
+    return ImportReview(rev.documentId(), rev.sha256(), rev.sourceType(), rev.status(), rev.extractedCount(), rev.warnings(), rev.totals(), rev.reconciled(), rev.confirmedByUser(), txs)
 }
 
 DocumentUploadResponse ingestFinancialDocument(String userId, String fileBase64, String? rawFilename, Bool strictBinaryOnly, Bool rejectDuplicate) {
@@ -3778,22 +4050,156 @@ DocumentUploadResponse ingestFinancialDocument(String userId, String fileBase64,
         throw se
     }
 
+    var nubank = readNubankStatement(indexedLines)
+    if (nubank != null) {
+        indexedLines = nubank.lines()
+    }
     var declaredRange = auditorFaturasDeclaredPeriod(indexedLines)
     if (declaredRange != "") {
         warnings.add(DECLARED_PERIOD_PREFIX() + declaredRange)
     }
-    var review = buildImportReview(documentId, sha256, detected, indexedLines, warnings)
+    var review = datesInDeclaredYear(buildImportReview(documentId, sha256, detected, indexedLines, warnings), declaredRange)
     var period = detectStatementPeriod(review.transactions(), indexedLines)
+    if (nubank != null) {
+        // "Fatura de novembro" e a que vence em novembro, mesmo com a maioria das compras em outubro.
+        period = nubank.period()
+    }
     persistDocumentAndReview(documentId, userId, sha256, filename, period, review)
 
     return DocumentUploadResponse(documentId, sha256, review.sourceType(), review.status(), existingDoc != null, review)
 }
 
+// ---------------------------------------------------------
+// Pagamento da fatura anterior fora do total (fatura de cartao)
+// ---------------------------------------------------------
+String negativeBillPaymentRule() {
+    return "BILL_PAYMENT_NEGATIVE_NEEDS_REVIEW"
+}
+
+String billPaymentOutsideTotalCode() {
+    return "BILL_PAYMENT_OUTSIDE_TOTAL"
+}
+
+Bool isNegativeBillPayment(String kind, String? rule) {
+    return kind == "PAYMENT" && rule != null && rule == negativeBillPaymentRule()
+}
+
+Bool hasBillPaymentOutsideTotal(List<String> warnings) {
+    for (var w in warnings) {
+        if (w.startsWith(billPaymentOutsideTotalCode())) {
+            return true
+        }
+    }
+    return false
+}
+
+// Mesma checagem sobre os avisos gravados no documento (um por linha).
+Bool hasBillPaymentOutsideTotalText(String warningsText) {
+    return warningsText.contains(billPaymentOutsideTotalCode())
+}
+
+// Verdadeiro quando a conferencia so fechou sem este pagamento: ele nao e saida nem gasto deste documento.
+Bool isExcludedBillPayment(String kind, String? rule, Bool paymentOutsideTotal) {
+    return paymentOutsideTotal && isNegativeBillPayment(kind, rule)
+}
+
+// Chave para casar estorno com compra: descricao em minusculas sem as palavras de estorno.
+// "Estorno Uber *Trip" e "Uber *Trip" dao a mesma chave "uber *trip".
+// Cashback nao entra: e bonus, nao cancela a compra.
+String refundMatchKey(String desc) {
+    var s = " " + desc.toLowerCase().trim() + " "
+    var words = listOf(" estorno de ", " estorno ", " reembolso de ", " reembolso ", " devolução de ", " devolucao de ", " devolução ", " devolucao ")
+    for (var w in words) {
+        s = s.replace(w, " ")
+    }
+    while (s.contains("  ")) {
+        s = s.replace("  ", " ")
+    }
+    return s.trim()
+}
+
+// Resultado do casamento estorno -> compra num documento.
+// offsets: por id da compra, quanto foi abatido. matchedRefundIds: estornos que acharam compra.
+class RefundNetting(
+    Map<String, Long> offsets,
+    List<String> matchedRefundIds
+)
+
+Long refundOffsetOf(RefundNetting n, String txId) {
+    var zero: Long = 0
+    return n.offsets().getOrDefault(txId, zero)
+}
+
+// Estorno abate a compra do mesmo documento com a mesma chave de descricao.
+// 1a passada: compra de valor igual ainda sem abatimento (a corrida estornada inteira).
+// 2a passada: abatimento parcial na primeira compra em que o estorno cabe.
+// Estorno sem compra correspondente (ex.: compra de outra fatura) nao abate nada.
+RefundNetting refundNetting(List<CanonicalTransaction> txs) {
+    var zero: Long = 0
+    var offsets: Map<String, Long> = mapOf()
+    var matched: List<String> = listOf()
+    for (var r in txs) {
+        var rm = r.amountMinor()
+        var key = refundMatchKey(r.descriptionRaw())
+        if (r.kind() == "REFUND" && rm != null && rm > 0 && key != "") {
+            var done = false
+            for (var p in txs) {
+                var pm = p.amountMinor()
+                if (!done && pm != null && pm == rm && !offsets.containsKey(p.id()) && isConfirmableOutflowTx(p) && refundMatchKey(p.descriptionRaw()) == key) {
+                    offsets.put(p.id(), rm)
+                    done = true
+                }
+            }
+            for (var p in txs) {
+                var pm = p.amountMinor()
+                if (!done && pm != null && isConfirmableOutflowTx(p) && refundMatchKey(p.descriptionRaw()) == key) {
+                    var already: Long = offsets.getOrDefault(p.id(), zero)
+                    if (already + rm <= pm) {
+                        offsets.put(p.id(), already + rm)
+                        done = true
+                    }
+                }
+            }
+            if (done) {
+                matched.add(r.id())
+            }
+        }
+    }
+    return RefundNetting(offsets, matched)
+}
+
+Long sumRefundOffsets(RefundNetting n) {
+    var total: Long = 0
+    for (var k in n.offsets().keys()) {
+        total = total + refundOffsetOf(n, k)
+    }
+    return total
+}
+
+Long sumRefundsMinor(List<CanonicalTransaction> txs) {
+    var total: Long = 0
+    for (var t in txs) {
+        var m = t.amountMinor()
+        if (t.kind() == "REFUND" && m != null && m > 0) {
+            total = total + m
+        }
+    }
+    return total
+}
+
 List<InvoiceTransaction> canonicalListToInvoiceTxs(List<CanonicalTransaction> canonical) {
+    return canonicalListToInvoiceTxs(canonical, false)
+}
+
+List<InvoiceTransaction> canonicalListToInvoiceTxs(List<CanonicalTransaction> canonical, Bool paymentOutsideTotal) {
     var out: List<InvoiceTransaction> = listOf()
+    var refundNet = refundNetting(canonical)
     for (var ctx in canonical) {
         var minor = ctx.amountMinor()
-        if (minor != null && minor > 0 && ctx.direction() != "CREDIT") {
+        if (minor != null) {
+            minor = minor - refundOffsetOf(refundNet, ctx.id())
+        }
+        if (minor != null && minor > 0 && ctx.direction() != "CREDIT" && !isExcludedBillPayment(ctx.kind(), ctx.categoryRule(), paymentOutsideTotal)) {
             var finalDate = ""
             var rawDate = ctx.date()
             if (rawDate != null && rawDate != "") {
@@ -3820,7 +4226,7 @@ InvoiceResult parseInvoicePdf(String b64) {
     var uploaded = ingestFinancialDocument("_legacy_", b64, null, false, false)
     var rev = uploaded.review()
     var rawText = buildRawTextFromReview(rev)
-    return InvoiceResult(1, rawText, canonicalListToInvoiceTxs(rev.transactions()))
+    return InvoiceResult(1, rawText, canonicalListToInvoiceTxs(rev.transactions(), hasBillPaymentOutsideTotal(rev.warnings())))
 }
 
 InvoiceParseResponse parseInvoiceForUser(String userId, String b64, String? filename) {
@@ -3830,7 +4236,7 @@ InvoiceParseResponse parseInvoiceForUser(String userId, String b64, String? file
     return InvoiceParseResponse(
         1,
         rawText,
-        canonicalListToInvoiceTxs(rev.transactions()),
+        canonicalListToInvoiceTxs(rev.transactions(), hasBillPaymentOutsideTotal(rev.warnings())),
         uploaded.documentId(),
         uploaded.sha256(),
         uploaded.sourceType(),
@@ -3908,7 +4314,7 @@ String auditorFaturasDeclaredPeriod(List<IndexedLine> lines) {
             }
         }
         var hasPeriodWord = low.contains("período") || low.contains("periodo") || low.contains(" até ") || low.contains(" ate ") || (low.contains(" a ") && dates.size == 2)
-        if (hasPeriodWord && dates.size >= 2) {
+        if (hasPeriodWord && dates.size >= 2 && !isOtherStatementLine(low)) {
             return dates.get(0) + " a " + dates.get(1)
         }
     }
@@ -3931,11 +4337,12 @@ String statementRangeLabel(ImportReview rev, String statementPeriod, String fall
         return "Período de " + declared
     }
     // 2º (documento sem período impresso): menor e maior data das transações.
+    // "dd/mm" sem ano e sem período conhecido não vira data completa.
     var minIso = ""
     var maxIso = ""
     for (var ctx in rev.transactions()) {
         var d = ctx.date()
-        if (d != null && d.trim() != "") {
+        if (d != null && d.trim() != "" && (statementPeriod.trim() != "" || hasExplicitYearInDate(d))) {
             var iso = resolveTxIsoDate(d, statementPeriod)
             if (iso.length() >= 10 && iso.substring(0, 10).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
                 var day = iso.substring(0, 10)
@@ -4032,10 +4439,15 @@ List<InvoiceConfirmTraceItem> buildConfirmTraceItemsFromReviewFiltered(ImportRev
     var traceItems: List<InvoiceConfirmTraceItem> = listOf()
     var docId = rev.documentId()
     var filterBySelection = !selectedTxIds.isEmpty()
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var passesSelection = !filterBySelection || selectedTxIds.contains(ctx.id())
         var m = ctx.amountMinor()
-        if (passesSelection && m != null && isConfirmableOutflowTx(ctx)) {
+        if (m != null) {
+            // Compra estornada nesta mesma fatura: grava so o que sobrou (estorno total = nao grava).
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
+        if (passesSelection && m != null && m > 0 && isConfirmableOutflowTx(ctx)) {
             var finalDesc = ctx.descriptionRaw()
             var normDesc = ctx.descriptionNormalized()
             if (normDesc != null && normDesc != "") {
@@ -4177,9 +4589,47 @@ List<TransactionOutput> confirmInvoiceItemsWithIdempotency(String userId, List<I
         docIdVal = documentId.trim()
     }
     var docPeriod = lookupStatementPeriod(docIdVal)
+    var confirmDoc = findFinancialDocumentRowByKeyRaw(docIdVal)
+    if (docPeriod == "" && confirmDoc != null && confirmDoc.userId == parseUserIdLong(userId)) {
+        // Sem mês e ano a data gravada seria a de hoje, que não está no documento.
+        throw "PARSE_AMBIGUOUS: Não consegui identificar o mês e o ano deste documento. Informe de qual mês e ano são esses gastos antes de confirmar."
+    }
     var defaultIso: String? = textOrNull("")
     if (docPeriod != "") {
         defaultIso = resolveTxIsoDate(null, docPeriod)
+    }
+    // Quem confirma pode mandar o valor cheio de cada compra ou a lista ja liquida do /parse. Compras iguais
+    // sem estorno explicam os primeiros itens de valor cheio; so o que passar dessa conta recebe o desconto.
+    var offDescs: List<String> = listOf()
+    var offFull: List<Long> = listOf()
+    var offMinor: List<Long> = listOf()
+    var offUsed: List<Int> = listOf()
+    var fullKeep: Map<String, Int> = mapOf()
+    if (docIdVal != "") {
+        var offRev = lookupDocumentReview(docIdVal, userId).review()
+        if (offRev != null) {
+            var net = refundNetting(offRev.transactions())
+            for (var ctx in offRev.transactions()) {
+                var off = refundOffsetOf(net, ctx.id())
+                var cm = ctx.amountMinor()
+                if (cm != null && ctx.direction() != "CREDIT") {
+                    var d = ctx.descriptionRaw()
+                    var nd = ctx.descriptionNormalized()
+                    if (nd != null && nd != "") {
+                        d = nd
+                    }
+                    var purchaseKey = d.trim().toLowerCase()
+                    if (off > 0) {
+                        offDescs.add(purchaseKey)
+                        offFull.add(cm)
+                        offMinor.add(off)
+                    } else {
+                        purchaseKey = purchaseKey + "|" + cm
+                        fullKeep.put(purchaseKey, fullKeep.getOrDefault(purchaseKey, 0) + 1)
+                    }
+                }
+            }
+        }
     }
     var traceItems: List<InvoiceConfirmTraceItem> = listOf()
     var idx = 0
@@ -4187,7 +4637,29 @@ List<TransactionOutput> confirmInvoiceItemsWithIdempotency(String userId, List<I
         var it = items.get(idx)
         var itemSig = sha256HexOfString(it.description().trim().toLowerCase() + "|" + toCents(it.amount()) + "|" + it.category())
         var extRef = refPrefix + ":" + idx + ":" + itemSig.substring(0, 16)
-        traceItems.add(InvoiceConfirmTraceItem(it.description(), it.amount(), it.category(), docIdVal, 0, 0, extRef, defaultIso, null))
+        var amount = it.amount()
+        var hit = -1
+        var k = 0
+        var itemKey = it.description().trim().toLowerCase() + "|" + toCents(it.amount())
+        var keep = fullKeep.getOrDefault(itemKey, 0)
+        if (keep > 0) {
+            fullKeep.put(itemKey, keep - 1)
+        }
+        while (k < offDescs.size) {
+            if (keep == 0 && hit < 0 && !offUsed.contains(k) && offDescs.get(k) == it.description().trim().toLowerCase() && offFull.get(k) == toCents(it.amount())) {
+                hit = k
+            }
+            k = k + 1
+        }
+        var netMinor = toCents(amount)
+        if (hit >= 0) {
+            offUsed.add(hit)
+            netMinor = offFull.get(hit) - offMinor.get(hit)
+            amount = centsToReais(netMinor)
+        }
+        if (hit < 0 || netMinor > 0) {
+            traceItems.add(InvoiceConfirmTraceItem(it.description(), amount, it.category(), docIdVal, 0, 0, extRef, defaultIso, null))
+        }
         idx = idx + 1
     }
     return confirmInvoiceTraceItemsWithIdempotency(userId, traceItems, documentId)
@@ -4232,9 +4704,41 @@ String resolvePeriodFromIso(String period) {
         return "2000-01-01"
     }
     if (p.matches("[0-9]{4}-[0-9]{2}")) {
-        return p + "-01T00:00:00Z"
+        return monthKeyStartIso(p)
     }
     return monthStartIso()
+}
+
+// Mes citado na pergunta ("em outubro", "novembro de 2026", "mes passado") como "AAAA-MM"; "" se nenhum.
+// Sem o ano, vale o mais recente que ja comecou: em dezembro/2026, "janeiro" e janeiro de 2026.
+String monthKeyFromQuestion(String text) {
+    var current = localTodayIso().substring(0, 7)
+    var clean = text.toLowerCase().replaceAll("[^a-z0-9çãõáéíóúâêô]+", " ").trim()
+    if (clean.contains("mês passado") || clean.contains("mes passado") || clean.contains("último mês") || clean.contains("ultimo mes")) {
+        return shiftMonthKey(current, -1)
+    }
+    var month = 0
+    var year = ""
+    for (var tok in clean.split(" ")) {
+        // So nome completo: "mar", "set" e "dez" tambem sao palavras comuns.
+        if (month == 0 && tok.length() >= 4) {
+            month = parsePtMonthName(tok)
+        }
+        if (tok.matches("20[2-3][0-9]")) {
+            year = tok
+        }
+    }
+    if (month == 0) {
+        return ""
+    }
+    if (year != "") {
+        return year + "-" + twoDigit(month)
+    }
+    var y = current.substring(0, 4).toInt()
+    if (month > current.substring(5, 7).toInt()) {
+        y = y - 1
+    }
+    return "" + y + "-" + twoDigit(month)
 }
 
 String friendlyPeriodDe(String period) {
@@ -4264,17 +4768,17 @@ ExpenseQueryResult queryConfirmedExpensesByCategoryList(String userId, String pe
     var fromIso = resolvePeriodFromIso(period)
     var allTxs = findTransactionsByUserIdAndCreatedAtAfter(userId, fromIso)
     var filtered: List<TransactionEntity> = listOf()
-    var filterMonthPrefix = ""
+    var untilIso = ""
     if (period.matches("[0-9]{4}-[0-9]{2}")) {
-        filterMonthPrefix = period
+        untilIso = monthKeyStartIso(shiftMonthKey(period, 1))
     }
     var filterByCats = !categoryCodes.isEmpty()
 
     for (var tx in allTxs) {
         var dateMatches = true
-        if (filterMonthPrefix != "") {
+        if (untilIso != "") {
             var ca = tx.createdAt
-            if (ca != null && !ca.startsWith(filterMonthPrefix)) {
+            if (ca != null && ca.compareTo(untilIso) >= 0) {
                 dateMatches = false
             }
         }
@@ -4360,12 +4864,15 @@ IntentResult dispatchFinanceIntent(String authUserId, IntentRequest req) {
             return IntentResult("FALHA_EXTRACAO", intent, corrId, false, "Nao consegui extrair lancamentos validos desse arquivo. Envie um PDF digital com texto selecionavel ou me informe os gastos por texto.", revJson, listOf("FALHA_EXTRACAO"))
         }
         var sumMinor: Long = 0
+        var outsideTotal = hasBillPaymentOutsideTotal(rev.warnings())
         for (var tx in rev.transactions()) {
             var m = tx.amountMinor()
-            if (m != null && tx.direction() != "CREDIT") {
+            if (m != null && tx.direction() != "CREDIT" && !isExcludedBillPayment(tx.kind(), tx.categoryRule(), outsideTotal)) {
                 sumMinor = sumMinor + m
             }
         }
+        // Estorno que anula compra desta mesma fatura sai da soma (Uber 23,90 + estorno -23,90 = 0).
+        sumMinor = sumMinor - sumRefundOffsets(refundNetting(rev.transactions()))
         var msg = "Li o documento e identifiquei " + rev.extractedCount() + " lancamentos somando " + formatBrl(sumMinor) + ". Esse valor total confere antes de detalharmos seus gastos?"
         return IntentResult(rev.status(), intent, corrId, true, msg, revJson, listOf())
     }
@@ -4455,9 +4962,19 @@ IntentResult dispatchFinanceIntent(String authUserId, IntentRequest req) {
         var confirmedMinor: Long = 0
         var paymentMinor: Long = 0
         var pixPfMinor: Long = 0
+        var outsideTotal = hasBillPaymentOutsideTotal(rev.warnings())
+        var priorPaymentMinor: Long = 0
+        var refundNet = refundNetting(rev.transactions())
+        var refundMatchedMinor = sumRefundOffsets(refundNet)
+        var refundUnmatchedMinor = sumRefundsMinor(rev.transactions()) - refundMatchedMinor
         for (var ctx in rev.transactions()) {
             var m = ctx.amountMinor()
-            if (m != null && ctx.direction() != "CREDIT") {
+            if (m != null) {
+                m = m - refundOffsetOf(refundNet, ctx.id())
+            }
+            if (m != null && ctx.direction() != "CREDIT" && isExcludedBillPayment(ctx.kind(), ctx.categoryRule(), outsideTotal)) {
+                priorPaymentMinor = priorPaymentMinor + m
+            } else if (m != null && ctx.direction() != "CREDIT") {
                 totalMinor = totalMinor + m
                 if (ctx.kind() == "PAYMENT") {
                     paymentMinor = paymentMinor + m
@@ -4480,6 +4997,15 @@ IntentResult dispatchFinanceIntent(String authUserId, IntentRequest req) {
         var buckets = buildBudgetBuckets(model, salary)
         var analysis = InvoiceAnalysisResult(docId, totalMinor, confirmedMinor, paymentMinor, pixPfMinor, rev.reconciled(), true, rev.warnings(), buckets)
         var msg = "Analise fechada para o documento: total identificado de " + formatBrl(totalMinor) + ", com " + formatBrl(confirmedMinor) + " em estabelecimentos identificados, " + formatBrl(paymentMinor) + " em pagamentos de faturas e " + formatBrl(pixPfMinor) + " em Pix para pessoas fisicas aguardando sua confirmacao."
+        if (priorPaymentMinor > 0) {
+            msg = msg + " O pagamento da fatura anterior (" + formatBrl(priorPaymentMinor) + ") ficou fora do total: ele quita a fatura passada e nao e um gasto novo."
+        }
+        if (refundMatchedMinor > 0) {
+            msg = msg + " Estornos de " + formatBrl(refundMatchedMinor) + " ja foram descontados das compras correspondentes."
+        }
+        if (refundUnmatchedMinor > 0) {
+            msg = msg + " Ha " + formatBrl(refundUnmatchedMinor) + " em estornos sem compra correspondente nesta fatura; eles nao foram descontados e precisam da sua revisao."
+        }
         return IntentResult(rev.status(), intent, corrId, true, msg, json.encode(analysis), listOf())
     }
 
@@ -4606,10 +5132,15 @@ DocumentReclassifyResponse reclassifyDocumentTransactionsTo(String userId, Strin
     for (var r in rows) {
         if (cleanIds.contains(r.itemKey)) {
             matchedCount = matchedCount + 1
+            // Pagamento da fatura anterior mantem a marca: sem ela ele voltaria a contar como saida.
+            var rowRule = rule
+            if (isNegativeBillPayment(r.kind, r.categoryRule)) {
+                rowRule = r.categoryRule
+            }
             saveExtractedTransactionRow(ExtractedTransactionRow(
                 r.id, r.documentId, r.userId, r.itemKey, r.txDate, r.descriptionRaw, r.descriptionNormalized,
                 r.amountMinor, r.currency, r.direction, r.kind, r.installment,
-                validCat.name(), rule, 1.0, r.pageNum, r.rowNum, r.snippet, "CONFIRMED"
+                validCat.name(), rowRule, 1.0, r.pageNum, r.rowNum, r.snippet, "CONFIRMED"
             ))
         }
     }
@@ -4816,6 +5347,7 @@ ImportFlowSummary summarizeImportReview(ImportReview rev) {
     var refundMinor: Long = 0
     var pendingCount = 0
     var pendingMinor: Long = 0
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
@@ -4823,7 +5355,12 @@ ImportFlowSummary summarizeImportReview(ImportReview rev) {
         lines.add(FlowLine(ctx.id(), fc, m, ev.page(), ev.row(), ev.snippet(), ctx.descriptionRaw()))
         var v: Long = 0
         if (m != null) {
-            v = m
+            // Compra estornada na mesma fatura entra pelo valor liquido.
+            v = m - refundOffsetOf(refundNet, ctx.id())
+        }
+        if (fc == "ESTORNO" && refundNet.matchedRefundIds().contains(ctx.id())) {
+            // Estorno ja descontado da compra: nao aparece de novo como entrada.
+            fc = "ESTORNO_DESCONTADO"
         }
         if (fc == "RECEITA") {
             incomeCount = incomeCount + 1
@@ -4851,6 +5388,8 @@ ImportFlowSummary summarizeImportReview(ImportReview rev) {
         } else if (fc == "ESTORNO") {
             refundCount = refundCount + 1
             refundMinor = refundMinor + v
+        } else if (fc == "ESTORNO_DESCONTADO") {
+            // ja abatido no valor da compra correspondente
         } else {
             pendingCount = pendingCount + 1
             pendingMinor = pendingMinor + v
@@ -5177,6 +5716,11 @@ ChatInteractionDetails buildInvoiceInteractionDetails(ImportReview rev, ImportFl
     if (!rev.reconciled()) {
         detailItems.add("Conferência de soma: os itens lidos diferem do total impresso no documento; confira antes de salvar.")
     }
+    for (var w in rev.warnings()) {
+        if (w.startsWith(UNREAD_LINE_PREFIX())) {
+            detailItems.add(w.substring(UNREAD_LINE_PREFIX().length()))
+        }
+    }
     for (var ln in s.lines()) {
         if (ln.flowClass() == "PENDENTE_REVISAO") {
             var descText = ln.descriptionRaw()
@@ -5222,8 +5766,8 @@ ChatInteractionPayload buildInvoiceInteractionPayload(ImportReview rev, ImportFl
     var options: List<ChatInteractionOption> = listOf(
         // Education First: entender vem antes de organizar (marcado como recomendado no frontend).
         ChatInteractionOption("opt_understand_expenses", "Entender meus gastos", "UNDERSTAND_EXPENSES", "EXPLICAR_GASTOS", "book", 0),
-        ChatInteractionOption("opt_view_expenses", "Ver meus gastos", "VIEW_EXPENSES", "CONSULTAR_GASTOS", "chart", 0),
-        ChatInteractionOption("opt_organize_caixinhas", "Organizar caixinhas", "ORGANIZE_CAIXINHAS", "CONFIRMAR_IMPORTACAO", "wallet", 0),
+        ChatInteractionOption("opt_organize_caixinhas", "Organizar meus gastos", "ORGANIZE_CAIXINHAS", "CONFIRMAR_IMPORTACAO", "wallet", 0),
+        ChatInteractionOption("opt_view_expenses", "Entender como gastei nesse período", "VIEW_EXPENSES", "CONSULTAR_GASTOS", "chart", 0),
         ChatInteractionOption("opt_review_movements", "Revisar movimentações", "REVIEW_MOVEMENTS", "RECLASSIFICAR_MOVIMENTACOES", "checklist", 0)
     )
 
@@ -5259,9 +5803,14 @@ ChatInteractionPayload buildInvoiceRegisterPayload(ImportReview rev, ImportFlowS
     var details = buildInvoiceInteractionDetails(rev, s, cleanName)
 
     var selectable: List<ChatSelectableItem> = listOf()
+    // Mostra o que sera gravado: compra estornada nesta fatura aparece liquida; estorno total some.
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
+        if (m != null) {
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
         if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0) {
             var catCode = sanitizeCategoryForConfirm(ctx.category())
             var ptLabel = categoryLabel(categoryOrNull(catCode))
@@ -5363,9 +5912,14 @@ ChatInteractionPayload buildExpenseListPayload(ImportReview rev, ImportFlowSumma
     var statementPeriod = lookupStatementPeriod(rev.documentId())
     var periodPt = formatPeriodPt(statementPeriod)
     var items: List<ChatSelectableItem> = listOf()
+    // Mostra o que sera gravado: compra estornada nesta fatura aparece liquida; estorno total some.
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
+        if (m != null) {
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
         if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0) {
             var code = sanitizeCategoryForConfirm(ctx.category())
             var ptName = categoryLabel(categoryOrNull(code))
@@ -5447,9 +6001,14 @@ InvoiceChatTurnResult buildAllExpensesTurn(String userId) {
             var rev = lookupDocumentReview(d.docKey, userId).review()
             if (rev != null) {
                 docCount = docCount + 1
+                // Compra estornada por inteiro nao e gasto: sem isto ela ficava "ainda nao registrada" para sempre.
+                var refundNet = refundNetting(rev.transactions())
                 for (var ctx in rev.transactions()) {
                     var fc = flowClassOf(ctx)
                     var m = ctx.amountMinor()
+                    if (m != null) {
+                        m = m - refundOffsetOf(refundNet, ctx.id())
+                    }
                     var ref = d.docKey + ":" + ctx.id()
                     if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0 && !savedRefs.contains(ref)) {
                         var code = sanitizeCategoryForConfirm(ctx.category())
@@ -5556,9 +6115,13 @@ ChatInteractionPayload buildViewCategoriesPayload(ImportReview rev, ImportFlowSu
     var totalsByCode: Map<String, Long> = mapOf()
     var countsByCode: Map<String, Int> = mapOf()
     var zero: Long = 0
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
+        if (m != null) {
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
         if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0) {
             var code = sanitizeCategoryForConfirm(ctx.category())
             if (!orderedCodes.contains(code)) {
@@ -5632,11 +6195,12 @@ String invoicePreviewTopCategories(ImportReview rev) {
     var groups = rev.transactions().filter((ctx: CanonicalTransaction) -> isConfirmableOutflowTx(ctx)).groupBy((ctx: CanonicalTransaction) -> sanitizeCategoryForConfirm(ctx.category()))
     var codes = groups.keys().sorted()
     var totals: List<Long> = listOf()
+    var refundNet = refundNetting(rev.transactions())
     for (var code in codes) {
         var amount: Long = 0
         for (var ctx in groups.getOrDefault(code, listOf())) {
             var m = ctx.amountMinor()
-            if (m != null) { amount = amount + m }
+            if (m != null) { amount = amount + m - refundOffsetOf(refundNet, ctx.id()) }
         }
         totals.add(amount)
     }
@@ -5772,6 +6336,61 @@ InvoiceChatTurnResult? reserveContributionChatTurn(String userId, String rawMsg)
     return InvoiceChatTurnResult("Você mencionou " + formatBrl(amountCents) + " como o saldo total atual da sua reserva." + note + " Quer que eu registre esse valor para aparecer no Dashboard? Não vou criar uma caixinha nova.", null)
 }
 
+// "Quanto foi de farmacia em novembro?", "quais compras de mercado em outubro?": total e itens salvos
+// da categoria no periodo pedido, direto do banco (sem IA). "" = nao e essa pergunta, segue o fluxo normal.
+String savedCategorySpendingReply(String userId, String lower) {
+    var category = classifyChatExpenseCategory(lower)
+    // Academia nao tem categoria propria: responder com o total de Saude trocaria o assunto.
+    if (category == Category.OTHER || lower.contains("academia")) {
+        return ""
+    }
+    var month = monthKeyFromQuestion(lower)
+    var asksTotal = lower.contains("quanto") && (lower.contains("foi") || lower.contains("gastei") || lower.contains("gasto") || lower.contains("deu") || lower.contains("saiu"))
+    if (month == "" && !asksTotal) {
+        return ""
+    }
+    if (lower.contains("hoje") || lower.contains("ontem")) {
+        return ""
+    }
+    var period = "month"
+    var when = "neste mês"
+    if (month != "") {
+        period = month
+        when = "em " + formatPeriodPt(month).toLowerCase()
+    } else if (lower.contains("semana")) {
+        period = "week"
+        when = "nesta semana"
+    } else if (lower.contains("histórico") || lower.contains("historico") || lower.contains("desde sempre")) {
+        period = "all"
+        when = "em todo o histórico"
+    } else if (lower.contains("este ano") || lower.contains("esse ano") || lower.contains("neste ano") || lower.contains("nesse ano")) {
+        period = "year"
+        when = "neste ano"
+    }
+    var label = categoryLabel(category).toLowerCase()
+    var found = queryConfirmedExpenses(userId, period, category.name())
+    if (found.count() == 0) {
+        // Fatura desse periodo lida e ainda nao confirmada: mostra a lista dela em vez de dizer que nao ha gasto.
+        var latest = findLatestFinancialDocumentRowByUser(userId)
+        if (latest != null && latest.status == "EM_REVISAO" && (month == "" || latest.statementPeriod.trim() == "" || latest.statementPeriod.trim() == month)) {
+            return ""
+        }
+        return "Não há gastos salvos em " + label + " " + when + "."
+    }
+    var reply = "Seus gastos salvos em " + label + " " + when + " somam " + formatBrl(found.totalMinor()) + ":\n"
+    var shown = 0
+    for (var t in found.transactions()) {
+        if (shown < 10) {
+            reply = reply + "\n- " + t.description() + ": " + formatBrl(toCents(t.value()))
+        }
+        shown = shown + 1
+    }
+    if (shown > 10) {
+        reply = reply + "\n- e mais " + (shown - 10) + " registro(s)"
+    }
+    return reply
+}
+
 InvoiceChatTurnResult? answerEducationalFinanceTurn(String userId, String rawMsg) {
     var lower = rawMsg.trim().toLowerCase()
     var topic = detectEducationalFinanceTopic(lower)
@@ -5805,6 +6424,10 @@ InvoiceChatTurnResult? answerEducationalFinanceTurn(String userId, String rawMsg
         return InvoiceChatTurnResult("Planejar os gastos significa dividir o que você ganha em três grandes partes antes de gastar: o essencial para viver (Necessidades), um espaço para aproveitar sem culpa (Folga ou Desejos) e uma parte para o seu futuro (Poupança).\n\nExemplo hipotético: com uma renda de R$ 3.000,00 na regra 70/20/10, ficam R$ 2.100,00 para necessidades, R$ 600,00 para folga e R$ 300,00 para poupança.", null)
     }
     if (topic == "ENTENDER_GASTOS") {
+        var savedReply = savedCategorySpendingReply(userId, lower)
+        if (savedReply != "") {
+            return InvoiceChatTurnResult(savedReply, null)
+        }
         var latest = findLatestFinancialDocumentRowByUser(userId)
         if (latest != null && (latest.status == "EM_REVISAO" || latest.status == "IMPORTADO")) {
             var lookup = lookupDocumentReview(latest.docKey, userId)
@@ -6135,9 +6758,13 @@ InvoiceChatTurnResult? buildCategoryPreviewTurnBeforeSave(String userId, String?
     var s = summarizeImportReview(rev)
     var byCat: Map<String, Long> = mapOf()
     var zero: Long = 0
+    var refundNet = refundNetting(rev.transactions())
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
+        if (m != null) {
+            m = m - refundOffsetOf(refundNet, ctx.id())
+        }
         if ((fc == "DESPESA" || fc == "OPERACAO_CREDITO") && m != null && m > 0) {
             var catCode = sanitizeCategoryForConfirm(ctx.category())
             var ptName = categoryLabel(categoryOrNull(catCode))
@@ -6196,6 +6823,76 @@ Bool recentAssistantAskedExplicitSave(String userId) {
     return false
 }
 
+// Vencimento ou fechamento da fatura ("qual o vencimento dessa fatura?", "quando ela fecha?"): o app não lê
+// nem guarda essas datas. Gasto, valor e pergunta conceitual que só citam a palavra seguem o fluxo normal.
+Bool asksStatementDate(String lowerMsg) {
+    var words: List<String> = listOf()
+    for (var tok in lowerMsg.replaceAll("[^\\p{L}0-9$]+", " ").trim().split(" ")) {
+        words.add(tok)
+    }
+    var dateWords = listOf("vencimento", "vence", "vencer", "venceu", "fechamento", "fecha", "fechou")
+    if (!words.any((w: String) -> dateWords.contains(w))) {
+        return false
+    }
+    var otherSubject = listOf("gastei", "comprei", "paguei", "gastos", "compras", "reais", "r$", "quanto", "valor", "total", "caixinha", "caixinhas")
+    if (words.any((w: String) -> otherSubject.contains(w)) || lowerMsg.contains("o que é") || lowerMsg.contains("o que e ") || lowerMsg.contains("como funciona") || lowerMsg.contains("por que")) {
+        return false
+    }
+    var statementWords = listOf("fatura", "faturas", "cartão", "cartao", "extrato", "documento", "arquivo")
+    if (words.any((w: String) -> statementWords.contains(w))) {
+        return true
+    }
+    // Sem citar a fatura, só a pergunta curta: "quando vence o aluguel?" é outro assunto.
+    var fillers = listOf("qual", "quando", "é", "e", "o", "a", "do", "da", "de", "que", "dia", "data", "ela")
+    return !words.any((w: String) -> !fillers.contains(w) && !dateWords.contains(w))
+}
+
+// Fatura mais recente já lida do próprio usuário (falha de leitura não conta). "" = nenhuma.
+String latestReadStatementId(String userId) {
+    for (var d in findFinancialDocumentRowsByUser(userId)) {
+        if (d.status == "EM_REVISAO" || d.status == "IMPORTADO") {
+            return d.docKey
+        }
+    }
+    return ""
+}
+
+// Botões "Entender meus gastos" (explicação) e "Entender como gastei nesse período" (lista do período).
+// Só leitura: nada é salvo aqui. null = sem fatura lida.
+InvoiceChatTurnResult? understandStatementTurn(String userId, String documentId, Bool periodView) {
+    var docId = documentId
+    if (docId == "") {
+        docId = latestReadStatementId(userId)
+    }
+    if (docId == "") {
+        return null
+    }
+    var rev = lookupDocumentReview(docId, userId).review()
+    if (rev == null || rev.status() == "FALHA_EXTRACAO") {
+        return null
+    }
+    var s = summarizeImportReview(rev)
+    var filename = humanFilenameForDocId(docId)
+    var payload = buildExpenseListPayload(rev, s, filename)
+    if (periodView) {
+        var when = payload.periodLabel()
+        var intro = "Estes são os gastos do arquivo " + filename
+        if (when != null) {
+            intro = intro + " (" + when + ")"
+        }
+        return InvoiceChatTurnResult(intro + ", um por um. Use as categorias para filtrar. Nada foi salvo nas suas caixinhas por esta consulta.", payload)
+    }
+    var reply = "No arquivo " + filename + ", os gastos identificados somam " + formatBrl(s.expenseMinor()) + "."
+    if (s.creditOperationCount() > 0) {
+        reply = reply + " As operações de crédito somam " + formatBrl(s.creditOperationMinor()) + ", contadas à parte."
+    }
+    var top = invoicePreviewTopCategories(rev)
+    if (top != "") {
+        reply = reply + " O que mais pesou: " + top + "."
+    }
+    return InvoiceChatTurnResult(reply + "\n\n" + invoiceEducationTipForSummary(s), payload)
+}
+
 // Resposta deterministica do chat sobre documento (ANALISAR_FATURA e confirmacao Passo 2).
 // null = mensagem nao e sobre documento. Roda ANTES do ramo LLM.
 InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String rawBody) {
@@ -6203,6 +6900,33 @@ InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String 
 
     var reserveTurn = reserveContributionChatTurn(userId, message)
     if (reserveTurn != null) { return reserveTurn }
+
+    var docId = ""
+    var hint = decodeChatDocumentHint(rawBody)
+    if (hint != null) {
+        var hintDocId = hint.documentId()
+        if (hintDocId != null) {
+            docId = hintDocId.trim()
+        }
+    }
+
+    // 0. Data da fatura e os botões "Entender" (antes da rota educativa, que ignora o documento).
+    if (asksStatementDate(lowerMsg)) {
+        return InvoiceChatTurnResult("Não tenho essa informação.", null)
+    }
+    if (lowerMsg == "entender meus gastos") {
+        var understandTurn = understandStatementTurn(userId, docId, false)
+        if (understandTurn != null) {
+            return understandTurn
+        }
+    }
+    if (lowerMsg == "entender como gastei nesse período" || lowerMsg == "entender como gastei nesse periodo") {
+        var periodTurn = understandStatementTurn(userId, docId, true)
+        if (periodTurn != null) {
+            return periodTurn
+        }
+        return buildAllExpensesTurn(userId)
+    }
 
     // 1. Perguntas educativas NUNCA disparam reprocessamento de arquivo (mesmo citando "fatura" ou após falha de upload).
     var eduTurn = answerEducationalFinanceTurn(userId, message)
@@ -6221,17 +6945,8 @@ InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String 
         return reclassTurn
     }
 
-    var docId = ""
-    var hint = decodeChatDocumentHint(rawBody)
-    if (hint != null) {
-        var hintDocId = hint.documentId()
-        if (hintDocId != null) {
-            docId = hintDocId.trim()
-        }
-    }
-
     // 3. Templates interativos após a resposta do usuário sobre a fatura:
-    if (lowerMsg == "organizar caixinhas" || lowerMsg == "organizar meus gastos nas caixinhas" || lowerMsg == "organizar nas caixinhas" || lowerMsg == "mostrar categorias antes de salvar" || lowerMsg == "registrar fatura" || lowerMsg == "registrar minha fatura" || lowerMsg == "quero registrar" || lowerMsg == "quero registrar a fatura" || lowerMsg == "registrar os gastos" || lowerMsg == "organizar fatura" || lowerMsg == "pode organizar" || lowerMsg == "selecionar gastos" || lowerMsg == "escolher gastos") {
+    if (lowerMsg == "organizar meus gastos" || lowerMsg == "organizar caixinhas" || lowerMsg == "organizar meus gastos nas caixinhas" || lowerMsg == "organizar nas caixinhas" || lowerMsg == "mostrar categorias antes de salvar" || lowerMsg == "registrar fatura" || lowerMsg == "registrar minha fatura" || lowerMsg == "quero registrar" || lowerMsg == "quero registrar a fatura" || lowerMsg == "registrar os gastos" || lowerMsg == "organizar fatura" || lowerMsg == "pode organizar" || lowerMsg == "selecionar gastos" || lowerMsg == "escolher gastos") {
         var previewTurn = buildCategoryPreviewTurnBeforeSave(userId, docId)
         if (previewTurn != null) {
             return previewTurn

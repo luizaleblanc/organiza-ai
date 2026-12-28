@@ -642,6 +642,12 @@ main() {
             if (reserveTurn != null) {
                 return chatReplyJsonWithInteraction(userId, reserveTurn.reply(), monthStart, reserveTurn.interaction())
             }
+            var exactReply = exactAmountAnswerReply(userId, msgReq.message, monthStart, chatSource)
+            if (exactReply != null) {
+                saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
+                saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(exactReply), nowIso()))
+                return chatReplyJson(userId, exactReply, monthStart)
+            }
             var invoiceTurn = invoiceChatTurnFor(userId, msgReq.message, chatRaw)
             if (invoiceTurn != null) {
                 saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
