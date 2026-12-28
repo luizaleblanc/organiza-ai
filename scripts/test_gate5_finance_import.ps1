@@ -283,7 +283,7 @@ Invoke-Http "POST" "/api/users/onboarding" $tokenC (@{ salary = 3000.0; incomeTy
 
 # Confirma uma fatura pelos dois formatos aceitos: "parse" (lista ja liquida) e "full" (valor cheio de cada compra, como a tela).
 function Get-RefundConfirmTotal([string[]]$Lines, [string]$Mode) {
-    $marked = @("Fatura do Cartao Teste $Mode") + $Lines
+    $marked = @("Fatura do Cartao Teste 2026 $Mode") + $Lines
     $p = Invoke-Http "POST" "/api/invoices/parse" $tokenC (@{ fileBase64 = (New-SyntheticPdfBase64 $marked); filename = "estorno-$Mode.pdf" } | ConvertTo-Json)
     if ($p.Status -ne 200) { return "parse=$($p.Status)" }
     $j = $p.Body | ConvertFrom-Json
@@ -452,7 +452,7 @@ Assert-Check "GATE 4 Natural language query in Chat answers with confirmed DB to
 # 13. Natureza de fluxo sem dupla contagem: receita PJ, despesa, Viracredito ida e volta, Pix via cartao,
 #     pagamento de fatura e linha ambigua (fixture sintetica). Totais em centavos vindos do backend.
 $flowLines = @(
-    "Extrato sintetico 01/11 a 14/11",
+    "Extrato sintetico 01/11/2026 a 14/11/2026",
     "02/11 Pix recebido Acme Tecnologia Ltda 3.000,00",
     "03/11 Supermercado Sendas 150,00",
     "04/11 Viracredito aplicacao 200,00",
@@ -525,6 +525,23 @@ Assert-Check "Response 'sim, pode distribuir' saves confirmed items to caixinhas
     $r1 = ($c1.Body | ConvertFrom-Json).reply
     $r2 = ($c2.Body | ConvertFrom-Json).reply
     return $r1.Contains("Confirmado! Guardei") -and (-not $r1.Contains("INVOICE")) -and (-not $r1.Contains($script:flowDoc)) -and $r2.Contains("já estava confirmado")
+}
+
+Assert-Check "Statement without printed year stays without period, asks month and year and saves nothing" {
+    $reg = Invoke-Http "POST" "/api/auth/register" "" (@{ firstName = "Davi"; lastName = "GateY"; age = 30; email = "gate5y-$suffix@test.local"; password = "Str0ng#Password" } | ConvertTo-Json)
+    $tokenY = $reg.Body.Trim()
+    Invoke-Http "POST" "/api/users/onboarding" $tokenY (@{ salary = 3000.0; incomeType = "FIXED"; hasDebt = $false } | ConvertTo-Json) | Out-Null
+    $up = Invoke-Http "POST" "/api/documents/upload" $tokenY (@{ fileBase64 = (New-SyntheticPdfBase64 @("Extrato sintetico 01/11 a 14/11", "03/11 Supermercado Sendas 150,00")); filename = "sem-ano.pdf" } | ConvertTo-Json)
+    $doc = ($up.Body | ConvertFrom-Json).documentId
+    $period = (Invoke-Http "GET" "/api/documents/latest" $tokenY).Body | ConvertFrom-Json
+    $chat = (Invoke-Http "POST" "/api/chat/message" $tokenY (@{ message = "sim, pode distribuir"; documentId = $doc } | ConvertTo-Json)).Body | ConvertFrom-Json
+    $intent = (Invoke-Http "POST" "/api/intents/dispatch" $tokenY (@{ intent = "CONFIRMAR_IMPORTACAO"; parameters = @{ documentId = $doc } } | ConvertTo-Json)).Body | ConvertFrom-Json
+    $items = Invoke-Http "POST" "/api/invoices/confirm" $tokenY (@{ items = @(@{ description = "Supermercado Sendas"; amount = 150.0; category = "GROCERIES" }); documentId = $doc } | ConvertTo-Json -Depth 5)
+    $saved = (Invoke-Http "GET" "/api/transactions" $tokenY).Body.Trim()
+    $ok = ($up.Status -eq 200) -and ($period.documentId -eq $doc) -and ($period.statementPeriod -eq "") -and $chat.reply.Contains("De qual mês e ano são esses gastos?") -and
+        ($intent.status -eq "NEEDS_PERIOD") -and ($items.Status -ge 400) -and ($items.Status -lt 500) -and $items.Body.Contains("mês e o ano") -and ($saved -eq "[]")
+    if (-not $ok) { return "period=$($period.statementPeriod) chat=$($chat.reply) intent=$($intent.status) confirm=$($items.Status) $($items.Body) saved=$saved" }
+    return $true
 }
 
 Assert-Check "Educational question after upload failure is answered without re-triggering extraction (PERGUNTA_EDUCATIVA)" {
