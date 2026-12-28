@@ -657,25 +657,73 @@ String coachReplyOffline(String userId, String rawMsg, String monthStart) {
     return coachReplyOfflineWithSource(userId, rawMsg, monthStart, Source.MANUAL)
 }
 
+// Caixinha citada na frase: nome inteiro ("Pet" nao vale para "petiscos"), sem diferenciar acento, e o
+// nome mais longo ganha ("Casa da praia" antes de "Casa").
 EnvelopeEntity? findMentionedEnvelopeInPart(String userId, String lowerPart) {
-    var envs = findEnvelopesByUserId(userId)
-    for (var env in envs) {
-        var disp = envelopeDisplayName(env).trim().toLowerCase()
-        var code = env.categoryName.trim().toLowerCase()
-        if (disp.length() >= 3 && lowerPart.contains(disp)) {
-            return env
-        }
-        if (code.length() >= 3 && lowerPart.contains(code)) {
-            return env
+    var text = envelopeNameKey(lowerPart)
+    var matches = findEnvelopesByUserId(userId).filter((e: EnvelopeEntity) -> mentionedNameLength(e, text) > 0)
+    if (matches.isEmpty()) {
+        return null
+    }
+    var best = matches.get(0)
+    for (var env in matches) {
+        if (mentionedNameLength(env, text) > mentionedNameLength(best, text)) {
+            best = env
         }
     }
-    return null
+    return best
+}
+
+Int mentionedNameLength(EnvelopeEntity env, String textKey) {
+    for (var name in listOf(envelopeNameKey(envelopeDisplayName(env)), envelopeNameKey(env.categoryName))) {
+        if (name.length() >= 3 && hasWholeWord(textKey, name)) {
+            return name.length()
+        }
+    }
+    return 0
+}
+
+// Tira da frase os numeros que nao sao dinheiro: data ("dia 10-12", "10/12", "em 10-12", "10 de dezembro"),
+// parcela ("3x", "em 3 vezes", "parcela 3/10") e hora ("14h", "das 10 às 12"). Numero seguido de "reais"
+// nunca sai. "30-40" sem "dia" nem "em" antes continua na frase: e faixa de valor.
+String withoutDatesAndInstallments(String text) {
+    var edge = "(?![0-9]|[.,:/-][0-9]| ?(reais|real|conto|contos|pila)([^a-z]|$))"
+    var day = "(0?[1-9]|[12][0-9]|3[01])"
+    var month = "(0?[1-9]|1[0-2])"
+    var year = "(20)?[0-9]{2}"
+    var monthName = "(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
+    var until = " ?(-|a|até|ate|ou) ?"
+    var t = " " + text.replaceAll("\\s+", " ").trim() + " "
+    // "30 reais e 50 centavos" e um valor so: 30,50
+    t = t.replaceAll("(?iu)([0-9]) ?(reais|real|conto|contos) e ([0-9]{2}) centavos", "$1,$3 reais")
+    // Datas
+    t = t.replaceAll("(?iu) (entre |de |dias? |do dia |no dia |nos dias )+" + day + "( ?(-|a|até|ate|ou|e) ?(o )?(dia )?" + day + ")? de " + monthName + "( de [0-9]{4})?", " ")
+    t = t.replaceAll("(?iu) ((em|no|a|até|ate) )?" + day + " de " + monthName + "( de [0-9]{4})?", " ")
+    t = t.replaceAll("(?iu) ((entre|de|em|os|nos|dos) )*dias " + day + "( ?(-|a|até|ate|ou|e) ?" + day + ")?" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|o|no|do|de|desde|até|ate) )*dia " + day + "[-./]" + month + "([-./]" + year + ")?" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|o|no|do|de|desde|até|ate) )*dia " + day + "(" + until + "(dia )?" + day + ")?" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|no|de|do|desde) )?[0-9]{4}-[0-9]{2}-[0-9]{2}" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|no|de|do|desde) )?" + day + "-" + month + "-" + year + edge, " ")
+    t = t.replaceAll("(?iu) em " + day + "-" + month + edge, " ")
+    // Parcelas (antes da data com barra, para "parcela 3/10" sair inteira)
+    t = t.replaceAll("(?iu) ((na|da|a) )?parcela [0-9]{1,2}( ?(/|-|de) ?[0-9]{1,2})?" + edge, " ")
+    t = t.replaceAll("(?iu) ((em|de|por) )?(até |ate )?[0-9]{1,2} ?(x|vezes|parcelas|prestações|prestacoes)(?![a-z0-9])", " ")
+    t = t.replaceAll("(?iu) ((em|no|de|do|desde|até|ate) )?[0-9]{1,2}/[0-9]{1,2}(/" + year + ")?" + edge, " ")
+    // Horas
+    var hour = "([01]?[0-9]|2[0-4])"
+    t = t.replaceAll("(?iu) (por volta )?(das|de|entre) (as |às )?" + hour + "h? ?(-|às|as|a|até|ate|e) ?(as |às )?" + hour + "(h|:[0-9]{2}|h[0-9]{2}| horas?)(?![a-z0-9])", " ")
+    t = t.replaceAll("(?iu) (das )?" + hour + "-" + hour + " ?(h|horas)(?![a-z0-9])", " ")
+    t = t.replaceAll("(?iu) ((por volta|às|as|das|de|até|ate) )*" + hour + "(h|:[0-9]{2}|h[0-9]{2}| horas?)(?![a-z0-9])", " ")
+    t = t.replaceAll("(?iu) das [0-9]{1,2} (às|as) [0-9]{1,2}" + edge, " ")
+    t = t.replaceAll("(?iu) às [0-9]{1,2}" + edge, " ")
+    return t.replaceAll("\\s+", " ").trim()
 }
 
 // "uns 30 ou 40", "quase 50", "acho que foi 30": a pessoa nao sabe o valor. Quem registra gasto pergunta
 // antes de salvar, porque parseChatAmountPart ficaria com o ultimo numero da frase.
+// Data, parcela e hora saem antes da conferencia: "gastei 45 no uber dia 10-12" tem valor exato.
 Bool isUncertainAmount(String message) {
-    var t = " " + message.toLowerCase().replace("ã", "a").replace("á", "a").replace("í", "i").replace("é", "e").replaceAll("\\s+", " ").trim() + " "
+    var t = " " + withoutDatesAndInstallments(message).toLowerCase().replace("ã", "a").replace("á", "a").replace("í", "i").replace("é", "e").replaceAll("\\s+", " ").trim() + " "
     var num = "(r\\$ ?)?([0-9][0-9.,]*|dez|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quinhentos|mil)"
     var money = "( reais| conto| contos| pila)?"
     // Faixa: "30 ou 40", "30 a 40", "entre 30 e 40", "30-40"
@@ -683,7 +731,7 @@ Bool isUncertainAmount(String message) {
         return true
     }
     // "uns 30 no uber" sim; "uns 3 paes por 12" nao (ali o numero e quantidade).
-    if (t.matches(".* (uns|umas) " + num + "[,.!]?( (reais|real|conto|contos|pila|no|na|em|de|com|e|hoje|ontem) .*| )")) {
+    if (t.matches(".* (uns|umas) " + num + "[,.!]?( (reais|real|conto|contos|pila|no|na|nos|nas|num|numa|em|de|com|e|pra|pro|para|pelo|pela|hoje|ontem) .*| )")) {
         return true
     }
     if (t.matches(".* (quase|cerca de|perto de|por volta de|em torno de|na faixa de|mais de|menos de|pelo menos|no maximo|tipo) (uns |umas )?" + num + "[ ,.!].*")) {
@@ -700,27 +748,61 @@ Bool isUncertainAmount(String message) {
     return false
 }
 
+Bool isCurrencyWord(String word) {
+    return word.startsWith("reais") || word == "real" || word.startsWith("conto") || word.startsWith("pila")
+}
+
+// Valor do gasto. Numero com moeda ("R$ 45", "45 reais") ou logo depois do verbo ganha; senao, vale o ultimo.
 Double parseChatAmountPart(String part) {
-    var words = part.trim().split(" ")
+    var text = withoutDatesAndInstallments(part.toLowerCase())
+    // "gastei 45 no 99": aqui 99 e o aplicativo, nao o valor.
+    var withoutApp = (" " + text + " ").replaceAll(" (no|na|do|com|pelo|pela|uber|app|aplicativo|taxi|táxi) 99(?![0-9]|[.,][0-9]| ?(reais|real|conto|contos|pila))", " ")
+    if (withoutApp.matches(".*[0-9].*")) {
+        text = withoutApp.trim()
+    }
+    var words = text.split(" ")
     var amt = 0.0
-    for (var w in words) {
+    var amtHasCurrency = false
+    for (var i = 0; i < words.length; i++) {
+        var w = words[i]
+        var hasCurrency = w.contains("$") || w.contains("reais")
+        if (i > 0 && words[i - 1].endsWith("$")) {
+            hasCurrency = true
+        }
+        if (i + 1 < words.length && isCurrencyWord(words[i + 1])) {
+            hasCurrency = true
+        }
+        // "gastei 80 em 2 camisas": o valor vem logo depois do verbo, o 2 e quantidade.
+        if (i > 0 && i + 1 < words.length && listOf("gastei", "paguei", "custou").contains(words[i - 1]) && listOf("em", "no", "na", "nos", "nas", "num", "numa", "com").contains(words[i + 1])) {
+            hasCurrency = true
+        }
         var clean = w.replace("r$", "").replace("$", "").replace("reais", "").trim()
         while (clean.endsWith(",") || clean.endsWith(".") || clean.endsWith("!") || clean.endsWith("?") || clean.endsWith(";")) {
             clean = clean.substring(0, clean.length() - 1)
         }
         if (clean.contains(",")) {
             clean = clean.replace(".", "").replace(",", ".")
+        } else if (clean.matches("[0-9]{1,3}(\\.[0-9]{3})+")) {
+            // "1.500" e mil e quinhentos, nao um e cinquenta
+            clean = clean.replace(".", "")
         }
         if (clean.length() > 0 && strings.isNumeric(clean.replace(".", ""))) {
             try {
                 var parsed = clean.toDouble()
-                if (parsed > 0.0) {
+                if (parsed > 0.0 && (hasCurrency || !amtHasCurrency)) {
                     amt = parsed
+                    amtHasCurrency = hasCurrency
                 }
             } catch (Exception e) {}
         }
     }
     return amt
+}
+
+// 99 como aplicativo de transporte ("no 99", "99 pop"), nao como preco ("19,99", "99 reais").
+Bool mentions99App(String lower) {
+    var t = " " + lower + " "
+    return t.matches(".*[^0-9.,]99 ?(pop|taxi|táxi|moto|app)[^a-z].*") || t.matches(".* (no|do|com|pelo|pela|uber|app|aplicativo) 99(?![0-9]|[.,][0-9]| ?(reais|real|conto|contos|pila)).*") || t.trim() == "99"
 }
 
 Category classifyChatExpenseCategory(String part) {
@@ -733,7 +815,7 @@ Category classifyChatExpenseCategory(String part) {
     if (part.contains("farmacia") || part.contains("farmácia") || part.contains("drogaria") || part.contains("remedio") || part.contains("remédio") || part.contains("medicamento")) {
         return Category.PHARMA
     }
-    if (part.contains("uber") || part.contains("99") || part.contains("taxi") || part.contains("táxi") || part.contains("transporte") || part.contains("onibus") || part.contains("ônibus") || part.contains("metro") || part.contains("metrô") || part.contains("passagem") || part.contains("trem")) {
+    if (part.contains("uber") || mentions99App(part) || part.contains("taxi") || part.contains("táxi") || part.contains("transporte") || part.contains("onibus") || part.contains("ônibus") || part.contains("metro") || part.contains("metrô") || part.contains("passagem") || part.contains("trem")) {
         return Category.TRANSPORT
     }
     if (part.contains("gasolina") || part.contains("combustivel") || part.contains("combustível") || part.contains("etanol") || part.contains("diesel") || part.contains("posto") || part.contains("estacionamento") || part.contains("pedagio") || part.contains("pedágio") || part.contains("oficina") || part.contains("ipva")) {
@@ -844,7 +926,8 @@ String? exactAmountAnswerReply(String userId, String message, String monthStart,
     }
     var subject = ""
     var subjects = 0
-    for (var part in recent.get(0).content.toLowerCase().split(" e ")) {
+    var parts = withoutDatesAndInstallments(recent.get(0).content.toLowerCase()).split(" e ")
+    for (var part in parts) {
         var cat = classifyChatExpenseCategory(part)
         var env = findMentionedEnvelopeInPart(userId, part)
         if (env != null) {
@@ -859,11 +942,19 @@ String? exactAmountAnswerReply(String userId, String message, String monthStart,
         }
     }
     var amountText = formatBrl(toCents(amount))
-    // Nenhum assunto conhecido ou dois gastos na mesma frase: nao adivinha a qual pertence.
-    if (subjects != 1) {
+    // Dois gastos na mesma frase: nao adivinha a qual o valor pertence.
+    if (subjects > 1 || (subjects == 0 && parts.length > 1)) {
         return "Certo, " + amountText + ". Para eu salvar no lugar certo, me diga também com o que foi, por exemplo: gastei " + amountText + " no mercado."
     }
+    // Um gasto so, de assunto que nao e categoria: o valor ja e exato, entao segue para "Outros".
+    if (subjects == 0) {
+        return coachReplyOfflineWithSource(userId, "gastei " + amountText, monthStart, source)
+    }
     return coachReplyOfflineWithSource(userId, "gastei " + amountText + " em " + subject, monthStart, source)
+}
+
+String expenseFallbackNotice() {
+    return "Não reconheci a categoria, então ficou na caixinha Outros. Na próxima vez, diga a caixinha: gastei 20 na caixinha Pet."
 }
 
 String coachReplyOfflineWithSource(String userId, String rawMsg, String monthStart, Source source) {
@@ -960,8 +1051,12 @@ String coachReplyOfflineWithSource(String userId, String rawMsg, String monthSta
         return "Ainda não encontrei nenhum documento financeiro processado para confirmar os lançamentos. Envie sua fatura ou extrato primeiro para eu analisar os dados reais."
     }
 
+    // "gastei 30 reais no dia do vencimento da fatura" e gasto avulso: a fatura so marca o dia.
+    // "gastei 500 na fatura" e "paguei a fatura" continuam fora daqui.
+    var isSpendNearInvoice = (lower.contains("gastei") || lower.contains("comprei")) && !lower.contains("?") && !lower.contains("quanto ") && !lowerHasAny(lower, listOf("na fatura", "com a fatura", "com fatura", "de fatura")) && parseChatAmountPart(lower) > 0.0 && !isAmbiguousBillPaymentOrPersonalPix(userId, lower)
+
     // 3. Fatura / extrato recebido (PDF, PNG, JPEG, DOCX) -> Passo 1 (leitura exclusiva do KofDB)
-    if (lower.contains("fatura") || lower.contains("extrato") || lower.contains(".pdf") || lower.contains(".docx") || lower.contains(".jpeg") || lower.contains(".jpg") || lower.contains(".png")) {
+    if (!isSpendNearInvoice && (lower.contains("fatura") || lower.contains("extrato") || lower.contains(".pdf") || lower.contains(".docx") || lower.contains(".jpeg") || lower.contains(".jpg") || lower.contains(".png"))) {
         var fname = extractFilenameFromChatMsg(msg)
         var docRow = findLatestFinancialDocumentRowByUser(userId)
         if (fname != "") {
@@ -1046,86 +1141,52 @@ String coachReplyOfflineWithSource(String userId, String rawMsg, String monthSta
         var linkedBoxes: List<String> = listOf()
         var bucketNotes: List<String> = listOf()
         var controlWarnings: List<String> = listOf()
-        var rawParts = msg.split(" e ")
+        var fallbackUsed = false
+        // Datas e parcelas saem antes do corte em " e ", senao "entre os dias 10 e 12" viraria um gasto de 12.
+        var rawParts = withoutDatesAndInstallments(msg).split(" e ")
         for (var rawPart in rawParts) {
             var part = rawPart.toLowerCase()
             var amt = parseChatAmountPart(part)
-            var matchedEnv = findMentionedEnvelopeInPart(userId, part)
-            var matchedEnvId: String? = textOrNull("")
-            var customBoxCreatedNow = false
-            var catName = "outros"
-            var catEnum = Category.OTHER
-            if (part.contains("alimentação") || part.contains("alimentacao") || part.contains("almoço") || part.contains("almoco") || part.contains("jantar") || part.contains("café") || part.contains("cafe") || part.contains("restaurante") || part.contains("lanche") || part.contains("comida") || part.contains("ifood") || part.contains("delivery") || part.contains("padaria") || part.contains("lanchonete") || part.contains("food")) {
-                catName = "alimentação"
-                catEnum = Category.FOOD
-            } else if (part.contains("mercado") || part.contains("supermercado") || part.contains("feira") || part.contains("hortifruti") || part.contains("atacadao") || part.contains("atacadão") || part.contains("acougue") || part.contains("açougue")) {
-                catName = "mercado"
-                catEnum = Category.GROCERIES
-            } else if (part.contains("farmacia") || part.contains("farmácia") || part.contains("drogaria") || part.contains("remedio") || part.contains("remédio") || part.contains("medicamento")) {
-                catName = "farmácia"
-                catEnum = Category.PHARMA
-            } else if (part.contains("uber") || part.contains("99") || part.contains("taxi") || part.contains("táxi") || part.contains("transporte") || part.contains("onibus") || part.contains("ônibus") || part.contains("metro") || part.contains("metrô") || part.contains("passagem") || part.contains("trem")) {
-                catName = "transporte"
-                catEnum = Category.TRANSPORT
-            } else if (part.contains("gasolina") || part.contains("combustivel") || part.contains("combustível") || part.contains("etanol") || part.contains("diesel") || part.contains("posto") || part.contains("estacionamento") || part.contains("pedagio") || part.contains("pedágio") || part.contains("oficina") || part.contains("ipva")) {
-                catName = "combustível"
-                catEnum = Category.AUTO
-            } else if (part.contains("aluguel") || part.contains("condominio") || part.contains("condomínio") || part.contains("iptu") || part.contains("energia") || part.contains("luz") || part.contains("agua") || part.contains("água") || part.contains("internet") || part.contains("moradia") || part.contains("casa")) {
-                catName = "moradia"
-                catEnum = Category.HOUSING
-            } else if (part.contains("medico") || part.contains("médico") || part.contains("consulta") || part.contains("dentista") || part.contains("exame") || part.contains("clinica") || part.contains("clínica") || part.contains("hospital") || part.contains("psicologo") || part.contains("psicólogo") || part.contains("saude") || part.contains("saúde") || part.contains("academia")) {
-                catName = "saúde"
-                catEnum = Category.HEALTH
-            } else if (part.contains("curso") || part.contains("faculdade") || part.contains("escola") || part.contains("livro") || part.contains("livros") || part.contains("apostila") || part.contains("ingles") || part.contains("inglês") || part.contains("educacao") || part.contains("educação")) {
-                catName = "educação"
-                catEnum = Category.EDUCATION
-            } else if (part.contains("cinema") || part.contains("teatro") || part.contains("show") || part.contains("viagem") || part.contains("bar") || part.contains("festa") || part.contains("lazer") || part.contains("passeio") || part.contains("ingresso") || part.contains("parque")) {
-                catName = "lazer"
-                catEnum = Category.LEISURE
-            } else if (part.contains("roupa") || part.contains("tenis") || part.contains("tênis") || part.contains("sapato") || part.contains("loja") || part.contains("shopping") || part.contains("presente") || part.contains("amazon") || part.contains("shopee") || part.contains("mercadolivre") || part.contains("compra")) {
-                catName = "compras"
-                catEnum = Category.SHOPPING
-            } else if (part.contains("netflix") || part.contains("spotify") || part.contains("youtube") || part.contains("disney") || part.contains("icloud") || part.contains("assinatura") || part.contains("streaming")) {
-                catName = "assinaturas"
-                catEnum = Category.SUBSCRIPTIONS
-            }
-            if (matchedEnv == null && amt > 0.0) {
-                var explicitBoxRequest = part.contains("caixinha ")
-                var customTopic = extractCustomExpenseTopic(rawPart)
-                if ((explicitBoxRequest || catEnum == Category.OTHER) && customTopic != "") {
-                    var autoCustom = autoCreateCustomEditableEnvelope(userId, customTopic, catEnum)
-                    if (autoCustom != null) {
-                        matchedEnv = autoCustom
-                        customBoxCreatedNow = true
-                    }
+            if (amt > 0.0) {
+                var catEnum = classifyChatExpenseCategory(part)
+                var mentionedEnv = findMentionedEnvelopeInPart(userId, part)
+                // So cria caixinha com nome livre quando a pessoa pede ("na caixinha Cachorro").
+                var requestedName = ""
+                if (mentionedEnv == null && part.contains("caixinha ")) {
+                    requestedName = extractCustomExpenseTopic(rawPart)
                 }
-            }
-            if (matchedEnv != null) {
-                matchedEnvId = matchedEnv.id
+                var box = resolveExpenseEnvelope(userId, mentionedEnv, requestedName, catEnum)
+                var boxLabel = envelopeDisplayName(box.envelope())
                 if (catEnum == Category.OTHER) {
-                    var envCat = resolveCategoryForEnvelopeName(matchedEnv.categoryName)
+                    var envCat = resolveCategoryForEnvelopeName(box.envelope().categoryName)
                     if (envCat != null) {
                         catEnum = envCat
-                        catName = categoryLabel(envCat).toLowerCase()
-                    } else {
-                        catName = envelopeDisplayName(matchedEnv).toLowerCase()
                     }
                 }
-            }
-            if (amt > 0.0) {
-                var txRes = persistTransactionWithSource(catName, amt, catEnum, "BRL", matchedEnvId, userId, source)
-                var boxLabel = categoryLabel(catEnum)
-                if (matchedEnv != null) {
-                    boxLabel = envelopeDisplayName(matchedEnv)
+                var catName = categoryLabel(catEnum).toLowerCase()
+                if (catEnum == Category.AUTO) {
+                    catName = "combustível"
+                } else if (catEnum == Category.OTHER) {
+                    catName = boxLabel.toLowerCase()
                 }
-                if (txRes.envelopeCreated || customBoxCreatedNow) {
+                // Em "Outros" a descricao guarda o assunto dito, para a pessoa reconhecer o gasto depois.
+                var description = catName
+                if (box.fallback()) {
+                    fallbackUsed = true
+                    var topic = extractCustomExpenseTopic(rawPart)
+                    if (topic != "") {
+                        description = topic.toLowerCase()
+                    }
+                }
+                var txRes = persistTransactionWithSource(description, amt, catEnum, "BRL", box.envelope().id, userId, source)
+                if (box.created()) {
                     if (!createdBoxes.contains(boxLabel)) {
                         createdBoxes.add(boxLabel)
                     }
-                    if (customBoxCreatedNow && !editableCreatedBoxes.contains(boxLabel)) {
+                    if (requestedName != "" && !editableCreatedBoxes.contains(boxLabel)) {
                         editableCreatedBoxes.add(boxLabel)
                     }
-                } else if (!linkedBoxes.contains(boxLabel)) {
+                } else if (!box.fallback() && !linkedBoxes.contains(boxLabel) && !createdBoxes.contains(boxLabel)) {
                     linkedBoxes.add(boxLabel)
                 }
                 var bucketVal = txRes.bucket
@@ -1190,7 +1251,23 @@ String coachReplyOfflineWithSource(String userId, String rawMsg, String monthSta
             if (!controlWarnings.isEmpty()) {
                 warnText = " Atenção: " + controlWarnings.get(0) + "."
             }
-            return "Beleza! Seus gastos (" + catsText + ") foram registrados." + boxText + warnText + " Seu pulso atual para terminar o mês no azul é de " + pNow + "/dia. Se quiser dar uma economizada, seu pulso é de " + pEco + "/dia."
+            // Caixinha que ja existia: a pessoa tambem precisa saber onde o gasto entrou.
+            var whereText = ""
+            if (linkedBoxes.size > 0 && (source != Source.VOICE || createdBoxes.size > 0)) {
+                var known = linkedBoxes.get(0)
+                for (var wi = 1; wi < linkedBoxes.size; wi++) {
+                    known = known + ", " + linkedBoxes.get(wi)
+                }
+                if (linkedBoxes.size == 1) {
+                    whereText = " Entrou na caixinha " + known + "."
+                } else {
+                    whereText = " Entraram nas caixinhas " + known + "."
+                }
+            }
+            if (fallbackUsed) {
+                whereText = whereText + " " + expenseFallbackNotice()
+            }
+            return "Beleza! Seus gastos (" + catsText + ") foram registrados." + boxText + warnText + " Seu pulso atual para terminar o mês no azul é de " + pNow + "/dia. Se quiser dar uma economizada, seu pulso é de " + pEco + "/dia." + whereText
         }
     }
 
@@ -1340,6 +1417,9 @@ String chatEnvelopeStatus(String userId, String name) {
         statusText = "Estourada"
     }
     var display = envelopeDisplayName(env)
+    if (limit <= 0) {
+        return "Na caixinha " + display + " você gastou " + formatBrl(spent) + " neste mês. Ela ainda não tem limite definido."
+    }
     if (spent > limit) {
         return "Na caixinha " + display + " você gastou " + formatBrl(spent) + " de " + formatBrl(limit) + " neste mês e passou " + formatBrl(spent - limit) + " do limite (" + statusText + ")."
     }

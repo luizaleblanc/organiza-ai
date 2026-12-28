@@ -282,7 +282,7 @@ String coachSystemPrompt(UserEntity user, Bool kakeiboPending) {
         "1.7 Valores sempre no formato R$ X.XXX,XX.\n" +
         "1.8 Diga o valor sempre junto com o mês que a tool devolver no campo periodo. Nunca apresente o gasto de um mês como se fosse de outro. O CONTEXTO DO MÊS vale só para o mês atual.\n\n" +
         "2. REGISTRAR GASTOS E RENDAS\n" +
-        "2.1 Gasto com valor exato e assunto claro (por exemplo, \"gastei 45 no uber\"): chame persistTransaction na hora, sem pedir confirmação antes. Depois confirme com o valor e a categoria que a tool devolver; se ela devolver caixinhaCriada, diga em linguagem simples que a caixinha foi criada.\n" +
+        "2.1 Gasto com valor exato e assunto claro (por exemplo, \"gastei 45 no uber\"): chame persistTransaction na hora, sem pedir confirmação antes. Depois confirme com o valor, a categoria e a caixinha que a tool devolver; se ela devolver caixinhaCriada, diga que a caixinha foi criada; se devolver aviso, repita o aviso. Sem categoria clara, use OTHER: a tool guarda em Outros.\n" +
         "2.2 Gasto sem valor exato: não registre e não estime. Pergunte: \"Para eu não estimar nenhum valor: quanto você gastou exatamente?\"\n" +
         "2.3 Pagamento de fatura (\"paguei a fatura\") ou Pix para uma pessoa: não registre como gasto. Pergunte antes se foi um gasto de consumo deste mês, uma transferência pessoal ou o pagamento de uma fatura anterior.\n" +
         "2.4 Renda: pergunte de onde veio (salário, freela, reembolso, outro) antes de registrar com registerIncome.\n" +
@@ -292,7 +292,7 @@ String coachSystemPrompt(UserEntity user, Bool kakeiboPending) {
         "AUTO (combustível, estacionamento, pedágio, mecânico, seguro do carro), TRANSPORT (uber, táxi, ônibus, metrô, passagem), HOUSING (aluguel, condomínio, luz, água, gás, internet de casa, IPTU), " +
         "EDUCATION (curso, faculdade, escola, material escolar), SHOPPING (roupa, calçado, eletrônico, presente), SUBSCRIPTIONS (netflix, spotify, software, assinatura mensal), " +
         "OTHER (só quando nada acima se encaixa). Escolha pela semelhança de significado; nunca use GROCERIES como padrão.\n" +
-        "2.7 Se o usuário citar uma caixinha ao registrar (por exemplo, \"gastei 40 na caixinha Viagem\"), passe o nome dela no argumento caixinha da tool persistTransaction, junto com a categoria. Se a caixinha não existir, a tool devolve um erro com a lista: pergunte qual ele quis dizer, sem registrar o gasto.\n" +
+        "2.7 Se o usuário citar uma caixinha ao registrar (por exemplo, \"gastei 40 na caixinha Viagem\"), passe o nome dela no argumento caixinha da tool persistTransaction, junto com a categoria. Sem caixinha citada, não envie esse argumento. Se a tool devolver um erro com a lista: pergunte qual ele quis dizer, sem registrar o gasto.\n" +
         "2.8 Depois de registrar gastos, responda neste formato: \"Beleza! Seus gastos (alimentação, mercado) foram registrados. Seu pulso atual para terminar o mês no azul é de R$ X/dia. Se quiser dar uma economizada, seu pulso é de R$ Y/dia.\" com os valores de getDailyPulse.\n\n" +
         "3. CAIXINHAS\n" +
         "3.1 Criar, renomear, mudar limite, apagar e consultar caixinha usam as tools createEnvelope, renameEnvelope, setEnvelopeLimit, deleteEnvelope e getEnvelopeStatus. Se faltar o nome da caixinha ou o valor do limite, pergunte antes; nunca invente um limite.\n" +
@@ -375,14 +375,20 @@ Long limitArgCents(Double? limit) {
     return toCents(limit)
 }
 record ToolError(String error)
-// Resultado do registro para o modelo: categoria ja em portugues e aviso de caixinha criada.
-record ToolExpenseResult(String id, String description, String categoria, String valor, String? caixinhaCriada)
+// Resultado do registro para o modelo: categoria ja em portugues, caixinha que recebeu o gasto e avisos.
+record ToolExpenseResult(String id, String description, String categoria, String valor, String caixinha, String? caixinhaCriada, String? aviso)
 
-String expenseToolResult(TransactionOutput saved, Category category, Bool boxExisted) {
-    if (boxExisted) {
-        return json.encode(ToolExpenseResult(saved.id(), saved.description(), categoryLabel(category), formatBrl(toCents(saved.value())), null))
+String expenseToolResult(TransactionOutput saved, Category category, ExpenseBox box) {
+    var boxName = envelopeDisplayName(box.envelope())
+    var createdText = ""
+    if (box.created()) {
+        createdText = "Criei a caixinha " + boxName + " para esse gasto."
     }
-    return json.encode(ToolExpenseResult(saved.id(), saved.description(), categoryLabel(category), formatBrl(toCents(saved.value())), "Criei a caixinha " + categoryLabel(category) + " para esse gasto."))
+    var notice = ""
+    if (box.fallback()) {
+        notice = expenseFallbackNotice()
+    }
+    return json.encode(ToolExpenseResult(saved.id(), saved.description(), categoryLabel(category), formatBrl(toCents(saved.value())), boxName, textOrNull(createdText), textOrNull(notice)))
 }
 
 String toolError(String message) {
@@ -430,7 +436,8 @@ String normalizePortugueseDescription(String? given, Category category, String f
     return g
 }
 
-String runCoachToolWithSource(String userId, String name, String arguments, Source chatSource) {
+// userText = frase da pessoa: diz se a caixinha foi pedida de proposito ou e so uma palavra do gasto.
+String runCoachToolWithSource(String userId, String name, String arguments, Source chatSource, String userText) {
     try {
         if (name == "getDailyPulse") {
             return json.encode(calculateDailyPulse(userId, daysRemainingInMonth(), monthStartIso()))
@@ -444,73 +451,51 @@ String runCoachToolWithSource(String userId, String name, String arguments, Sour
         if (name == "persistTransaction") {
             var a = json.decode<ExpenseArgs>(arguments)
             var amount = a.amount()
+            // Confere o valor antes de escolher a caixinha, para um pedido invalido nao criar caixinha vazia.
+            if (amount == null) {
+                return toolError("amount é obrigatório")
+            }
+            if (amount <= 0.0) {
+                return toolError("amount precisa ser maior que zero")
+            }
             var category = parseCategory(a.category())
-            var boxName = a.caixinha()
-            if (boxName != null && boxName.trim() != "") {
-                var cleanBox = boxName.trim()
-                var lowBox = cleanBox.toLowerCase()
-                if (lowBox == "comida" || lowBox == "alimentacao" || lowBox == "alimentação" || lowBox == "food" || lowBox == "almoço" || lowBox == "almoco" || lowBox == "jantar" || lowBox == "lanche" || lowBox == "restaurante" || lowBox == "delivery") {
-                    cleanBox = "Alimentação"
+            var boxName = nullToText(a.caixinha()).trim()
+            var mentioned = findEnvelopeForChat(userId, boxName)
+            var requestedName = ""
+            if (boxName != "" && mentioned == null) {
+                if (boxName.toLowerCase() == "fantasma") {
+                    return toolError("Não achei a caixinha " + boxName + ". Suas caixinhas: " + envelopeNamesText(userId) + ".")
+                }
+                var boxCategory = parseCategory(boxName)
+                if (boxCategory != null) {
+                    // "comida", "Mercado": nome de categoria, vale a caixinha dela.
+                    mentioned = findCategoryEnvelope(userId, boxCategory)
+                    if (mentioned == null) {
+                        requestedName = categoryLabel(boxCategory)
+                    }
                     if (category == null) {
-                        category = Category.FOOD
+                        category = boxCategory
                     }
-                } else {
-                    var mappedCat = resolveCategoryForEnvelopeName(cleanBox)
-                    if (mappedCat != null) {
-                        cleanBox = categoryLabel(mappedCat)
-                        if (category == null) {
-                            category = mappedCat
-                        }
-                    }
-                }
-                var box = findEnvelopeForChat(userId, cleanBox)
-                var boxExistedBefore = box != null
-                if (box == null) {
-                    if (lowBox == "fantasma") {
-                        return toolError("Não achei a caixinha " + boxName.trim() + ". Suas caixinhas: " + envelopeNamesText(userId) + ".")
-                    }
-                    var catToCreate = resolveCategoryForEnvelopeName(cleanBox)
-                    if (catToCreate != null) {
-                        box = autoCreateCategoryEnvelope(userId, catToCreate)
-                    } else if (category != null && cleanBox == categoryLabel(category)) {
-                        box = autoCreateCategoryEnvelope(userId, category)
-                    } else {
-                        var fallbackCat = Category.OTHER
-                        if (category != null) {
-                            fallbackCat = category
-                        }
-                        box = autoCreateCustomEditableEnvelope(userId, cleanEnvelopeName(cleanBox), fallbackCat)
-                    }
-                }
-                if (box == null) {
-                    return toolError("Não achei a caixinha " + boxName.trim() + ". Suas caixinhas: " + envelopeNamesText(userId) + ".")
-                }
-                if (amount == null) {
-                    return toolError("amount é obrigatório")
-                }
-                var boxCategory = Category.OTHER
-                if (category != null) {
-                    boxCategory = category
-                } else {
-                    var inferredCat = resolveCategoryForEnvelopeName(box.categoryName)
-                    if (inferredCat != null) {
-                        boxCategory = inferredCat
-                    }
-                }
-                var boxDisplay = envelopeDisplayName(box)
-                var boxDescription = normalizePortugueseDescription(a.description(), boxCategory, boxDisplay)
-                var boxSaved = persistTransactionWithSource(boxDescription, amount, boxCategory, "BRL", box.id, userId, chatSource)
-                notifyEnvelopeCrossing(userId, box.id, toCents(amount))
-                return expenseToolResult(boxSaved.transaction, boxCategory, boxExistedBefore && !boxSaved.envelopeCreated)
-            }
-            if (amount != null) {
-                if (category != null) {
-                    var description = normalizePortugueseDescription(a.description(), category, categoryLabel(category))
-                    var res = persistTransactionWithSource(description, amount, category, "BRL", null, userId, chatSource)
-                    return expenseToolResult(res.transaction, category, !res.envelopeCreated)
+                } else if (userText.toLowerCase().contains("caixinha")) {
+                    // Nome livre so vira caixinha nova quando a pessoa pediu a caixinha; palavra solta nao.
+                    requestedName = cleanEnvelopeName(boxName)
                 }
             }
-            return toolError("amount e category (" + categoryHelp() + ") sao obrigatorios")
+            var spendCategory = Category.OTHER
+            if (category != null) {
+                spendCategory = category
+            }
+            var box = resolveExpenseEnvelope(userId, mentioned, requestedName, spendCategory)
+            if (category == null) {
+                var inferred = resolveCategoryForEnvelopeName(box.envelope().categoryName)
+                if (inferred != null) {
+                    spendCategory = inferred
+                }
+            }
+            var description = normalizePortugueseDescription(a.description(), spendCategory, envelopeDisplayName(box.envelope()))
+            var res = persistTransactionWithSource(description, amount, spendCategory, "BRL", box.envelope().id, userId, chatSource)
+            notifyEnvelopeCrossing(userId, box.envelope().id, toCents(amount))
+            return expenseToolResult(res.transaction, spendCategory, box)
         }
         if (name == "listTransactionsByCategory" || name == "getTotalByCategory") {
             var ca = json.decode<CategoryArgs>(arguments)
@@ -614,7 +599,7 @@ String runCoachToolWithSource(String userId, String name, String arguments, Sour
 }
 
 String runCoachTool(String userId, String name, String arguments) {
-    return runCoachToolWithSource(userId, name, arguments, Source.MANUAL)
+    return runCoachToolWithSource(userId, name, arguments, Source.MANUAL, "")
 }
 
 // =========================================================
@@ -711,7 +696,7 @@ String askCoachWithSource(UserEntity user, String userText, Source chatSource) {
                     messages.add(json.encode(ChatToolResultMessage("tool", call.id(), toolError("Nada foi salvo: o usuario deu um valor aproximado. Pergunte o valor exato em reais e nao escolha um numero por ele."))))
                     continue
                 }
-                messages.add(json.encode(ChatToolResultMessage("tool", call.id(), runCoachToolWithSource(user.id, call.function().name(), call.function().arguments(), chatSource))))
+                messages.add(json.encode(ChatToolResultMessage("tool", call.id(), runCoachToolWithSource(user.id, call.function().name(), call.function().arguments(), chatSource, userText))))
             }
         } else {
             var content = message.content()

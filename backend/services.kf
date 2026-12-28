@@ -435,15 +435,9 @@ String? resolveEnvelopeId(String userId, String? given, Category category) {
             return owned.id
         }
     }
-    var ptLabel = categoryLabel(category)
-    var labeled = findEnvelopeByName(userId, ptLabel, "")
-    if (labeled != null) {
-        return labeled.id
-    }
-    var env = findEnvelopeByUserIdAndCategoryName(userId, category.name())
-    if (env != null) {
-        updateEnvelope(userId, env.id, EnvelopeEntity(env.id, userId, ptLabel, env.limitAmount, env.currentSpent, env.limitType, env.movingAverageMonths, env.createdAt, env.bucket))
-        return env.id
+    var existing = findCategoryEnvelope(userId, category)
+    if (existing != null) {
+        return existing.id
     }
     var created = autoCreateCategoryEnvelope(userId, category)
     if (created != null) {
@@ -452,9 +446,69 @@ String? resolveEnvelopeId(String userId, String? given, Category category) {
     return null
 }
 
-// A categoria ja tem caixinha (pelo codigo antigo ou pelo nome em portugues)?
+// Caixinha que ja recebe os gastos da categoria: a que tem o nome dela em portugues, a antiga com o codigo
+// (que passa a ter o nome em portugues). Nenhuma = null: caixinha renomeada so recebe quando citada pelo nome.
+EnvelopeEntity? findCategoryEnvelope(String userId, Category category) {
+    var ptLabel = categoryLabel(category)
+    var labeled = findEnvelopeByName(userId, ptLabel, "")
+    if (labeled != null) {
+        return labeled
+    }
+    var env = findEnvelopeByUserIdAndCategoryName(userId, category.name())
+    if (env != null) {
+        return updateEnvelope(userId, env.id, EnvelopeEntity(env.id, userId, ptLabel, env.limitAmount, env.currentSpent, env.limitType, env.movingAverageMonths, env.createdAt, env.bucket))
+    }
+    return null
+}
+
+// A categoria ja tem caixinha?
 Bool categoryHasEnvelope(String userId, Category category) {
-    return findEnvelopeByUserIdAndCategoryName(userId, category.name()) != null || findEnvelopeByName(userId, categoryLabel(category), "") != null
+    return findCategoryEnvelope(userId, category) != null
+}
+
+// Destino de um gasto avulso. fallback = categoria nao reconhecida, foi para "Outros".
+record ExpenseBox(EnvelopeEntity envelope, Bool created, Bool fallback)
+
+// Procurar e criar a caixinha com a ficha do DbConn.lock: duas mensagens ao mesmo tempo nao criam "Outros" duas vezes.
+ExpenseBox resolveExpenseEnvelope(String userId, EnvelopeEntity? mentioned, String requestedName, Category category) {
+    var token = DbConn.lock.receive()
+    try {
+        return chooseExpenseEnvelope(userId, mentioned, requestedName, category)
+    } finally {
+        DbConn.lock.send(token)
+    }
+}
+
+// Unica regra de destino do gasto avulso (chat sem IA e tool persistTransaction): caixinha citada; caixinha
+// pedida pelo nome; existente da categoria; nova da categoria. Sem categoria, a da categoria Outros.
+ExpenseBox chooseExpenseEnvelope(String userId, EnvelopeEntity? mentioned, String requestedName, Category category) {
+    if (mentioned != null) {
+        return ExpenseBox(mentioned, false, false)
+    }
+    if (requestedName != "") {
+        var same = findEnvelopeForChat(userId, requestedName)
+        if (same != null) {
+            return ExpenseBox(same, false, false)
+        }
+        var customCategory = category
+        var namedCategory = resolveCategoryForEnvelopeName(requestedName)
+        if (namedCategory != null) {
+            customCategory = namedCategory
+        }
+        var custom = autoCreateCustomEditableEnvelope(userId, requestedName, customCategory)
+        if (custom != null) {
+            return ExpenseBox(custom, true, false)
+        }
+    }
+    var existing = findCategoryEnvelope(userId, category)
+    if (existing != null) {
+        return ExpenseBox(existing, false, category == Category.OTHER)
+    }
+    var created = autoCreateCategoryEnvelope(userId, category)
+    if (created == null) {
+        throw "Usuário não encontrado."
+    }
+    return ExpenseBox(created, true, category == Category.OTHER)
 }
 
 // =========================================================
@@ -467,7 +521,11 @@ String onboardingControlStatus(Long spentCents, Long plannedCents) {
     if (spentCents <= 0) {
         return "PENDENTE"
     }
-    if (plannedCents <= 0 || spentCents > plannedCents) {
+    // Planejado 0 = sem limite definido: nao ha o que estourar.
+    if (plannedCents <= 0) {
+        return "ATIVO"
+    }
+    if (spentCents > plannedCents) {
         return "ESTOURADO"
     }
     if (spentCents * 100 >= plannedCents * 80) {
@@ -927,11 +985,15 @@ TransactionResult persistTransactionWithSource(String description, Double amount
     var txOut = transactionEntityToOutput(saved.get(0))
     var envelopeCreated = !hadEnvelope && envId != null
     var rebalanced = envelopeCreated && autoCountBefore > 0 && user != null && onboardingCompleted(user)
+    // Aviso de limite pela caixinha que recebeu o gasto. A linha de controle e por categoria: com o gasto numa
+    // caixinha de nome livre ela fica com planejado 0 e nao diz nada sobre a caixinha.
     var controlStatus: String? = textOrNull("")
-    if (user != null && onboardingCompleted(user)) {
-        var matches = listOnboardingControlsByUser(userId).filter((r: OnboardingExpenseControlRow) -> r.category() == category.name())
-        if (!matches.isEmpty()) {
-            controlStatus = matches.get(0).status()
+    if (user != null && onboardingCompleted(user) && envId != null) {
+        var box = findEnvelopeById(userId, envId)
+        if (box != null) {
+            var month = findTransactionsByUserIdAndCreatedAtAfter(userId, monthStartIso())
+            var spentInBox = sumAmountCents(month.filter((t: TransactionEntity) -> t.envelopeId == box.id))
+            controlStatus = onboardingControlStatus(spentInBox, toCents(box.limitAmount))
         }
     }
     return TransactionResult(txOut, envelopeCreated, rebalanced, bucketName, controlStatus)
