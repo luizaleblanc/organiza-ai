@@ -5,6 +5,15 @@ import apoio.Cliente
 
 record NoMes(String categoryName, Double spentThisMonth)
 
+// Dia local (UTC-3) de um instante UTC "AAAA-MM-DDThh:mm:ss.sssZ": antes das 03h ainda é o dia anterior.
+String diaLocal(String instante) {
+    var dia = instante.substring(0, 10)
+    if (instante.substring(11, 13).toInt() < 3) {
+        return time.addDays(dia, -1)
+    }
+    return dia
+}
+
 // Data local do servidor (UTC-3), "AAAA-MM-DD".
 String hojeLocal() {
     var agora: Long = time.now()
@@ -43,7 +52,7 @@ String datas(String token) {
     for (var t in transacoes(token)) {
         var criado = t.createdAt()
         if (criado != null) {
-            saida += criado.substring(0, 10) + "; "
+            saida += diaLocal(criado) + "; "
         }
     }
     return saida
@@ -69,6 +78,13 @@ Long gastoNoMes(String token) {
         soma = soma + centavos(c.spentThisMonth())
     }
     return soma
+}
+
+test "apoio: o dia do gasto é o local, não o UTC" {
+    var antes = Placar.falhou
+    conferir("D-01 00h30 UTC ainda é o dia anterior", "2026-12-28", diaLocal("2026-12-29T00:30:00.000Z"))
+    conferir("D-02 15h UTC é o mesmo dia", "2026-12-28", diaLocal("2026-12-28T15:00:00.000Z"))
+    fechar(antes)
 }
 
 test "A: caixinha e assunto chegam ao registro depois do valor aproximado" {
@@ -134,7 +150,7 @@ test "B: a data dita é a data gravada" {
 
     token = novaConta("data")
     conversar(token, "gastei 45 no uber", "")
-    conferir("B-14 sem data fica hoje", time.todayIso() + "; ", datas(token))
+    conferir("B-14 sem data fica hoje", hoje + "; ", datas(token))
     fechar(antes)
 }
 
@@ -144,7 +160,7 @@ String quando(String token) {
     for (var t in transacoes(token)) {
         var criado = t.createdAt()
         if (criado != null) {
-            saida += t.description() + "=" + criado.substring(0, 10) + "; "
+            saida += t.description() + "=" + diaLocal(criado) + "; "
         }
     }
     return saida
