@@ -69,7 +69,7 @@ Os códigos entre crases são internos: o coach nunca os mostra ao usuário (diz
 ### 2.6 Regras de saída do coach (valem para LLM e resposta offline)
 - **Zero emojis** e nenhum código interno na resposta: categorias saem em português (`categoryLabel` em `backend/coach.kf`, ex.: `TRANSPORT` -> "Transporte"); toda resposta do LLM passa por `sanitizeCoachReply` (`backend/coach_llm.kf`), que troca códigos de categoria, modelo e bucket pelo nome em português.
 - **Valores sempre em `R$ X.XXX,XX`** (`formatBrl`), e todos os números vêm do backend: a tool `getDailyPulse` devolve `pulseText` e `economicPulseText` já formatados; o LLM não calcula nem estima valores.
-- **Caixinha automática:** gasto em categoria sem caixinha cria a caixinha com o nome em português, no bucket do modelo do usuário e com limite pela regra de `chipLimit`; a resposta avisa ("Criei a caixinha Transporte para acompanhar esse gasto.").
+- **Caixinha sugerida, a pessoa decide:** gasto com valor exato é salvo na hora, com o assunto dito como descrição. Vai sem pergunta para a caixinha citada, para a que tem o nome do assunto, para a já escolhida antes para o mesmo assunto ou, quando o assunto é o nome da categoria, para a caixinha dela. Nos demais casos fica sem caixinha e o coach pergunta, com as opções também no texto ("Onde eu coloco o gasto com \"cafeteria\"? Posso criar a caixinha Cafeteria ou usar Alimentação."). Nenhuma caixinha é criada antes da resposta. A caixinha criada na resposta entra no bucket do modelo do usuário, com limite pela regra de `chipLimit`.
 
 ## 3. Métricas e Fórmulas em Tempo Real
 

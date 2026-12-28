@@ -71,6 +71,15 @@ String uma(String mensagem) {
     return gravado(token)
 }
 
+// "id=texto" das opções de caixinha na resposta.
+String opcoesDe(RespostaChat r) {
+    var cartao = r.interaction()
+    if (cartao == null) {
+        return "sem pergunta"
+    }
+    return cartao.options().map((o: Opcao) -> o.id() + "=" + o.label()).join(", ")
+}
+
 Long gastoNoMes(String token) {
     var lista = json.decode<List<NoMes>>(exigir(chamar("GET", "/api/envelopes/overview", token, ""), 200, "caixinhas do mês"))
     var soma: Long = 0
@@ -92,10 +101,22 @@ test "A: caixinha e assunto chegam ao registro depois do valor aproximado" {
     conferir("A-01 caixinha nova citada", "2700|Pet|pet; ", duas("gastei uns 30 na caixinha Pet", "27"))
     conferir("A-02 categoria e caixinha citada", "2700|Pet|mercado; ", duas("gastei uns 30 no mercado na caixinha Pet", "27"))
     conferir("A-03 assunto sem categoria: igual ao registro direto", uma("gastei 27 no petshop"), duas("gastei uns 30 no petshop", "27"))
-    conferir("A-04 uber continua em Transporte", "2700|Transporte|transporte; ", duas("gastei uns 30 no uber", "27"))
+    var token = novaConta("avulso")
+    conversar(token, "gastei uns 30 no uber", "")
+    var resposta = conversar(token, "27", "")
+    conferir("A-04 uber salvo sem caixinha, com o assunto", "2700|sem caixinha|uber; ", gravado(token))
+    conferir("A-04 nenhuma caixinha antes da resposta", "0", "" + caixinhas(token).size)
+    conferir("A-04 uber continua em Transporte nas opções", "opt_box_new=Criar caixinha Uber, opt_box_category=Usar Transporte", opcoesDe(resposta))
+    conversar(token, "Usar Transporte", "")
+    conferir("A-04 respondido, vai para Transporte", "2700|Transporte|uber; ", gravado(token))
     conferir("A-05 dois gastos com categoria", "nada gravado", duas("gastei uns 30 no mercado e 20 no uber", "27"))
     conferir("A-06 dois gastos sem categoria", "nada gravado", duas("gastei uns 30 no petshop e no chaveiro", "27"))
-    conferir("A-07 faixa de valor com um assunto só", "2700|Outros|petshop; ", duas("gastei entre 30 e 40 no petshop", "27"))
+    token = novaConta("avulso")
+    conversar(token, "gastei entre 30 e 40 no petshop", "")
+    resposta = conversar(token, "27", "")
+    conferir("A-07 faixa de valor com um assunto só", "2700|sem caixinha|petshop; ", gravado(token))
+    conferir("A-07 nenhuma caixinha antes da resposta", "0", "" + caixinhas(token).size)
+    conferir("A-07 opções", "opt_box_new=Criar caixinha Petshop, opt_box_category=Usar Outros", opcoesDe(resposta))
     fechar(antes)
 }
 
@@ -173,11 +194,11 @@ test "B: hoje também é data dita" {
 
     var token = novaConta("hoje")
     conversar(token, "gastei 20 no mercado hoje e 45 no uber ontem", "")
-    conferir("B-15 mercado hoje, uber ontem", "mercado=" + hoje + "; transporte=" + ontem + "; ", quando(token))
+    conferir("B-15 mercado hoje, uber ontem", "mercado=" + hoje + "; uber=" + ontem + "; ", quando(token))
 
     token = novaConta("hoje")
     conversar(token, "gastei 45 no uber ontem e 20 no mercado hoje", "")
-    conferir("B-16 ordem trocada", "transporte=" + ontem + "; mercado=" + hoje + "; ", quando(token))
+    conferir("B-16 ordem trocada", "uber=" + ontem + "; mercado=" + hoje + "; ", quando(token))
 
     token = novaConta("hoje")
     var resposta = conversar(token, "gastei 20 no mercado hoje", "")
@@ -187,11 +208,11 @@ test "B: hoje também é data dita" {
     token = novaConta("hoje")
     conversar(token, "gastei uns 30 no uber hoje", "")
     conversar(token, "27", "")
-    conferir("B-19 valor aproximado de hoje", "transporte=" + hoje + "; ", quando(token))
+    conferir("B-19 valor aproximado de hoje", "uber=" + hoje + "; ", quando(token))
 
     token = novaConta("hoje")
     conversar(token, "gastei 20 no mercado e 45 no uber ontem", "")
-    conferir("B-20 uma data só vale para os dois", "mercado=" + ontem + "; transporte=" + ontem + "; ", quando(token))
+    conferir("B-20 uma data só vale para os dois", "mercado=" + ontem + "; uber=" + ontem + "; ", quando(token))
     fechar(antes)
 }
 
@@ -199,7 +220,9 @@ test "C: parcelado registra uma parcela e avisa" {
     var antes = Placar.falhou
     var token = novaConta("parcela")
     var resposta = conversar(token, "comprei um tenis em 3x de 50 reais", "")
-    conferir("C-01 salva uma parcela", "5000|Compras|compras; ", gravado(token))
+    conferir("C-01 salva uma parcela", "5000|sem caixinha|tenis; ", gravado(token))
+    conferir("C-01 nenhuma caixinha antes da resposta", "0", "" + caixinhas(token).size)
+    conferir("C-01 opções", "opt_box_new=Criar caixinha Tenis, opt_box_category=Usar Compras", opcoesDe(resposta))
     conferirContem("C-02 diz que é uma parcela", "só uma parcela de R$ 50,00", resposta.reply())
     conferirContem("C-03 diz que as outras não foram lançadas", "não foram lançadas", resposta.reply())
     token = novaConta("parcela")

@@ -485,6 +485,17 @@ String runCoachToolWithSource(String userId, String name, String arguments, Sour
             if (category != null) {
                 spendCategory = category
             }
+            if (mentioned == null && requestedName == "") {
+                var subject = nullToText(a.description()).trim().toLowerCase()
+                if (subject == "") {
+                    subject = categoryLabel(spendCategory).toLowerCase()
+                }
+                mentioned = knownExpenseEnvelope(userId, subject, spendCategory)
+                if (mentioned == null) {
+                    var loose = persistTransactionWithoutBox(subject, amount, spendCategory, userId, chatSource, nowIso())
+                    return json.encode(ToolExpenseResult(loose.id, subject, categoryLabel(spendCategory), formatBrl(loose.amountCents), "", textOrNull(""), textOrNull("Salvei sem caixinha. " + boxQuestion(subject, spendCategory))))
+                }
+            }
             var box = resolveExpenseEnvelope(userId, mentioned, requestedName, spendCategory)
             if (category == null) {
                 var inferred = resolveCategoryForEnvelopeName(box.envelope().categoryName)

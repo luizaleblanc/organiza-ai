@@ -1,5 +1,5 @@
 // Contratos da rodada de faturas: C1 (quatro ações), C2 (leitor determinístico, sem data de vencimento) e
-// C3 (gasto avulso sempre em uma caixinha). Uso, na raiz do repositório e com o servidor no ar:
+// C3 (gasto avulso: a caixinha é sugerida e a pessoa decide). Uso, na raiz do repositório e com o servidor no ar:
 //   BASE_URL=http://localhost:8000 kof test tests/contratos_test.kf
 import apoio.Cliente
 
@@ -122,6 +122,10 @@ test "C2: linha não reconhecida não vira valor presumido" {
 String gastoAvulso(String mensagem) {
     var token = novaConta("avulso")
     conversar(token, mensagem, "")
+    return lancamentos(token)
+}
+
+String lancamentos(String token) {
     var potes = caixinhas(token)
     var saida = ""
     for (var t in transacoes(token)) {
@@ -140,15 +144,38 @@ String gastoAvulso(String mensagem) {
     return saida
 }
 
-test "C3: gasto avulso vai para uma caixinha" {
+// Gasto com valor exato: salvo sem caixinha, com o assunto, sem criar caixinha e com as opções certas.
+void conferirSugestao(String id, String token, String mensagem, String esperado, String botoes) {
+    var r = conversar(token, mensagem, "")
+    conferir(id + " " + mensagem, esperado, lancamentos(token))
+    conferir(id + " nenhuma caixinha antes da resposta", "0", "" + caixinhas(token).size)
+    conferir(id + " opções", botoes, opcoes(r))
+}
+
+String assuntos(String token) {
+    return transacoes(token).map((t: Transacao) -> t.description()).join(", ")
+}
+
+test "C3: a caixinha do gasto avulso é sugerida" {
     var antes = Placar.falhou
-    conferir("C3-01 gastei 30 reais em cafeteria", "3000 em Alimentação, caixinha com 3000; ", gastoAvulso("gastei 30 reais em cafeteria"))
-    conferir("C3-02 gastei 20 reais", "2000 em Outros, caixinha com 2000; ", gastoAvulso("gastei 20 reais"))
-    conferir("C3-03 gastei 45 no uber dia 10-12", "4500 em Transporte, caixinha com 4500; ", gastoAvulso("gastei 45 no uber dia 10-12"))
+    var um = novaConta("sugestao")
+    conferirSugestao("C3-01", um, "gastei 30 reais em cafeteria", "3000 sem caixinha; ", "opt_box_new=Criar caixinha Cafeteria, opt_box_category=Usar Alimentação")
+    conferir("C3-01 assunto preservado", "cafeteria", assuntos(um))
+    conversar(um, "Usar Alimentação", "")
+    conferir("C3-01 respondido, vai para Alimentação", "3000 em Alimentação, caixinha com 3000; ", lancamentos(um))
+    var dois = novaConta("sugestao")
+    conferirSugestao("C3-02", dois, "gastei 20 reais", "2000 sem caixinha; ", "opt_box_category=Usar Outros")
+    conversar(dois, "Usar Outros", "")
+    conferir("C3-02 respondido, vai para Outros", "2000 em Outros, caixinha com 2000; ", lancamentos(dois))
+    var tres = novaConta("sugestao")
+    conferirSugestao("C3-03", tres, "gastei 45 no uber dia 10-12", "4500 sem caixinha; ", "opt_box_new=Criar caixinha Uber, opt_box_category=Usar Transporte")
+    conferir("C3-03 assunto preservado", "uber", assuntos(tres))
     conferir("C3-04 valor aproximado não grava", "nada gravado", gastoAvulso("gastei uns 30 ou 40 no mercado"))
     var token = novaConta("soma")
     conversar(token, "gastei 30 reais em cafeteria", "")
+    conversar(token, "Usar Alimentação", "")
     conversar(token, "gastei 12,50 na padaria", "")
+    conversar(token, "Usar Alimentação", "")
     conferir("C3-05 segundo gasto soma na mesma caixinha", "Alimentação=4250", caixinhas(token).map((c: Caixinha) -> c.categoryName() + "=" + centavos(c.currentSpent())).join(", "))
     fechar(antes)
 }

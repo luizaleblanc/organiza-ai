@@ -1143,6 +1143,235 @@ String? exactAmountAnswerReply(String userId, String message, String monthStart,
     return coachReplyOfflineOnDate(userId, rebuilt, monthStart, source, previous)
 }
 
+// ---------- Caixinha sugerida (C3) ----------
+// A pergunta vai no texto com o assunto entre aspas; a resposta da pessoa e lida a partir dele.
+String boxQuestionMarker() {
+    return "Onde eu coloco o gasto com \""
+}
+
+// As opcoes vao tambem no texto: os botoes nao voltam quando a conversa e recarregada.
+String boxQuestion(String subject, Category category) {
+    var choices = boxOptions(subject, category).map((o: ChatInteractionOption) -> o.label().replace("Criar caixinha ", "criar a caixinha ").replace("Usar ", "usar "))
+    return boxQuestionMarker() + subject + "\"? Posso " + choices.join(" ou ") + "."
+}
+
+// Assunto igual ao nome da categoria: so criar. Categoria desconhecida sem assunto: so usar Outros.
+List<ChatInteractionOption> boxOptions(String subject, Category category) {
+    var options: List<ChatInteractionOption> = listOf()
+    var same = isCategorySubject(subject, category)
+    if (!(same && category == Category.OTHER)) {
+        options.add(ChatInteractionOption("opt_box_new", "Criar caixinha " + capitalized(subject), "BOX_NEW", "ESCOLHER_CAIXINHA", "wallet", 0))
+    }
+    if (!same || category == Category.OTHER) {
+        options.add(ChatInteractionOption("opt_box_category", "Usar " + categoryLabel(category), "BOX_CATEGORY", "ESCOLHER_CAIXINHA", "wallet", 0))
+    }
+    return options
+}
+
+// Categoria do gasto que ainda espera a caixinha.
+Category pendingCategory(TransactionEntity expense) {
+    var saved = expense.category
+    if (saved != null) {
+        return saved
+    }
+    return Category.OTHER
+}
+
+String capitalized(String text) {
+    if (text == "") {
+        return ""
+    }
+    return text.substring(0, 1).toUpperCase() + text.substring(1)
+}
+
+// Assunto dito no gasto ("30 reais em cafeteria" = "cafeteria"); "" quando a frase so tem o valor.
+String spendSubject(String rawPart) {
+    var text = rawPart.trim()
+    var at = text.toLowerCase().indexOf("caixinha")
+    if (at >= 0) {
+        text = text.substring(0, at).trim()
+    }
+    var drop = setOf("r$", "$", "reais", "real", "centavos", "conto", "contos", "pila", "hoje", "ontem", "anteontem", "agora", "gastei", "gasto", "gastos", "paguei", "pague", "comprei", "custou", "foi", "deu", "registra", "registre", "lança", "lanca", "lance", "coloca", "coloque", "fiz", "transferi", "pix", "acabei", "eu", "ali", "aqui", "lá", "mais", "algo", "coisa", "coisas")
+    var edge = setOf("no", "na", "nos", "nas", "em", "num", "numa", "com", "de", "do", "da", "um", "uma", "uns", "umas", "o", "a", "os", "as", "pra", "pro", "para", "por", "pelo", "pela", "e", "meu", "minha")
+    var words: List<String> = listOf()
+    for (var raw in text.toLowerCase().split(" ")) {
+        var word = raw.replaceAll("[.,!?;:\"'()~]+$", "").replaceAll("^[\"'()~]+", "")
+        var number = word.replace("r$", "").replace("$", "").replace(".", "").replace(",", "")
+        if (word != "" && !drop.contains(word) && !(number != "" && strings.isNumeric(number))) {
+            words.add(word)
+        }
+    }
+    while (!words.isEmpty() && edge.contains(words.get(0))) {
+        words.remove(0)
+    }
+    while (!words.isEmpty() && edge.contains(words.get(words.size - 1))) {
+        words.remove(words.size - 1)
+    }
+    var subject = cleanEnvelopeName(words.join(" "))
+    if (subject.length() < 2 || subject.length() > 40) {
+        return ""
+    }
+    return subject.toLowerCase()
+}
+
+// Assuntos da pergunta: o primeiro e o perguntado, os outros vem depois.
+List<String> questionSubjects(String reply) {
+    var subjects: List<String> = listOf()
+    var at = reply.indexOf(boxQuestionMarker())
+    if (at < 0) {
+        return subjects
+    }
+    var pieces = reply.substring(at + boxQuestionMarker().length()).split("\"")
+    for (var i = 0; i < pieces.length; i = i + 2) {
+        if (i == 0 || pieces[i - 1].contains("Depois pergunto")) {
+            subjects.add(pieces[i])
+        }
+    }
+    return subjects
+}
+
+String pendingBoxQuestions(String userId, List<String> subjects) {
+    var category = Category.OTHER
+    var expense = latestBoxlessExpense(userId, subjects.get(0))
+    if (expense != null) {
+        category = pendingCategory(expense)
+    }
+    var text = boxQuestion(subjects.get(0), category)
+    for (var i = 1; i < subjects.size; i++) {
+        text = text + " Depois pergunto sobre \"" + subjects.get(i) + "\"."
+    }
+    return text
+}
+
+ChatInteractionPayload? boxSuggestion(String userId, String reply) {
+    var subjects = questionSubjects(reply)
+    if (subjects.isEmpty()) {
+        return null
+    }
+    var subject = subjects.get(0)
+    var expense = latestBoxlessExpense(userId, subject)
+    if (expense == null) {
+        return null
+    }
+    var category = pendingCategory(expense)
+    return ChatInteractionPayload("BOX_SUGGESTION", boxQuestion(subject, category), textOrNull(""), textOrNull(""), textOrNull(""), textOrNull(""), textOrNull(""), null, null, boxOptions(subject, category), listOf())
+}
+
+// "Criar caixinha X" ou "Usar Y" (botao ou digitado) para um gasto que esta sem caixinha. null = outra coisa.
+String? boxAnswerReply(String userId, String message) {
+    var key = envelopeNameKey(cleanEnvelopeName(message)).replace("criar a caixinha ", "criar caixinha ")
+    if (!key.startsWith("criar caixinha ") && !key.startsWith("usar ")) {
+        return null
+    }
+    var subjects: List<String> = listOf()
+    for (var m in findRecentChatMessages(userId, 10)) {
+        if (m.role == ChatRole.ASSISTANT && m.content.contains(boxQuestionMarker())) {
+            subjects = questionSubjects(m.content)
+        }
+    }
+    var subject = ""
+    var creating = key.startsWith("criar caixinha ")
+    if (creating) {
+        subject = key.substring(15).trim()
+    } else {
+        for (var s in subjects) {
+            if (subject == "" && latestBoxlessExpense(userId, s) != null) {
+                subject = s
+            }
+        }
+    }
+    if (subject == "") {
+        return null
+    }
+    var expense = latestBoxlessExpense(userId, subject)
+    if (expense == null) {
+        return null
+    }
+    var category = pendingCategory(expense)
+    if (!creating && envelopeNameKey(categoryLabel(category)) != key.substring(5).trim()) {
+        return null
+    }
+    var name = ""
+    if (creating && !isCategorySubject(expense.description, category)) {
+        name = capitalized(expense.description)
+    }
+    var box = resolveExpenseEnvelope(userId, null, name, category)
+    if (!attachExpenseToBox(userId, expense.description, box.envelope().id)) {
+        return null
+    }
+    var boxName = envelopeDisplayName(box.envelope())
+    var reply = "Pronto! Coloquei o gasto de " + formatBrl(expense.amountCents) + " na caixinha " + boxName + "."
+    if (box.created()) {
+        reply = "Pronto! Criei a caixinha " + boxName + " e coloquei nela o gasto de " + formatBrl(expense.amountCents) + "."
+    }
+    var remaining: List<String> = listOf()
+    var answered = false
+    for (var s in subjects) {
+        if (!answered && envelopeNameKey(s) == envelopeNameKey(expense.description)) {
+            answered = true
+        } else if (latestBoxlessExpense(userId, s) != null) {
+            remaining.add(s)
+        }
+    }
+    if (!remaining.isEmpty()) {
+        reply = reply + " " + pendingBoxQuestions(userId, remaining)
+    }
+    return reply
+}
+
+Bool isSpendPhrase(String userId, String lower, Source source) {
+    var isQuestionQuery = lower.contains("?") || lower.contains("quanto ") || lower.contains("qual o pulso") || lower.contains("saldo") || lower.contains("disponível para") || lower.contains("disponivel para")
+    var isExpenseVerb = !isQuestionQuery && (lower.contains("gastei") || lower.contains("gasto") || lower.contains("comprei") || lower.contains("paguei") || lower.contains("pague") || lower.contains("lança") || lower.contains("lanca") || lower.contains("registra") || lower.contains("coloca") || lower.contains("fiz um pix") || lower.contains("transferi"))
+    var isImplicitTextExpense = !isQuestionQuery && !lower.contains("fatura") && !lower.contains("extrato") && !lower.contains("caixinha") && !lower.contains("limite") && !lower.contains("recebi") && !lower.contains("ganhei") && parseChatAmountPart(lower) > 0.0 && (classifyChatExpenseCategory(lower) != Category.OTHER || lower.contains(" em ") || lower.contains(" no ") || lower.contains(" na ") || lower.contains(" com "))
+    var isVoiceExpenseCandidate = source == Source.VOICE && !isQuestionQuery && !lower.contains("pulso") && parseChatAmountPart(lower) > 0.0
+    return isExpenseVerb || isImplicitTextExpense || isVoiceExpenseCandidate
+}
+
+// "gastei 30 reais no dia do vencimento da fatura" e gasto avulso: a fatura so marca o dia.
+// "gastei 500 na fatura" e "paguei a fatura" continuam fora daqui.
+Bool isSpendNearInvoiceText(String userId, String lower) {
+    return (lower.contains("gastei") || lower.contains("comprei")) && !lower.contains("?") && !lower.contains("quanto ") && !lowerHasAny(lower, listOf("na fatura", "com a fatura", "com fatura", "de fatura")) && parseChatAmountPart(lower) > 0.0 && !isAmbiguousBillPaymentOrPersonalPix(userId, lower)
+}
+
+Bool mentionsDocument(String lower) {
+    return lower.contains("fatura") || lower.contains("extrato") || lower.contains(".pdf") || lower.contains(".docx") || lower.contains(".jpeg") || lower.contains(".jpg") || lower.contains(".png")
+}
+
+// Mensagem que registra gasto agora, com valor exato. Com um provedor de IA proprio, quem registra e o modelo.
+Bool isDirectSpend(String userId, String message, Source source) {
+    var lower = message.trim().toLowerCase()
+    if (llmConfigured() && openAiBaseUrl() != "https://api.openai.com/v1") {
+        return false
+    }
+    if (lower.startsWith("sim") || parseChatAmountPart(lower) <= 0.0 || !isSpendPhrase(userId, lower, source)) {
+        return false
+    }
+    if (mentionsDocument(lower) && !isSpendNearInvoiceText(userId, lower)) {
+        return false
+    }
+    return !isAmbiguousBillPaymentOrPersonalPix(userId, lower) && !isUncertainAmount(lower)
+}
+
+// Resposta de um gasto avulso, com o cartao de caixinha sugerida quando falta escolher.
+InvoiceChatTurnResult? expenseTurnFor(String userId, String message) {
+    var rawBody = body()
+    var source = parseChatSource(rawBody)
+    var monthStart = monthStartIso()
+    var reply = boxAnswerReply(userId, message)
+    if (reply == null) {
+        reply = exactAmountAnswerReply(userId, message, monthStart, source)
+    }
+    if (reply == null && !rawBody.contains("\"documentId\"") && isDirectSpend(userId, message, source)) {
+        reply = coachReplyOfflineWithSource(userId, message, monthStart, source)
+    }
+    if (reply == null) {
+        return null
+    }
+    saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, message, nowIso()))
+    saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(reply), nowIso()))
+    return InvoiceChatTurnResult(reply, boxSuggestion(userId, reply))
+}
+
 String expenseFallbackNotice() {
     return "Não reconheci a categoria, então ficou na caixinha Outros. Na próxima vez, diga a caixinha: gastei 20 na caixinha Pet."
 }
@@ -1246,12 +1475,10 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
         return "Ainda não encontrei nenhum documento financeiro processado para confirmar os lançamentos. Envie sua fatura ou extrato primeiro para eu analisar os dados reais."
     }
 
-    // "gastei 30 reais no dia do vencimento da fatura" e gasto avulso: a fatura so marca o dia.
-    // "gastei 500 na fatura" e "paguei a fatura" continuam fora daqui.
-    var isSpendNearInvoice = (lower.contains("gastei") || lower.contains("comprei")) && !lower.contains("?") && !lower.contains("quanto ") && !lowerHasAny(lower, listOf("na fatura", "com a fatura", "com fatura", "de fatura")) && parseChatAmountPart(lower) > 0.0 && !isAmbiguousBillPaymentOrPersonalPix(userId, lower)
+    var isSpendNearInvoice = isSpendNearInvoiceText(userId, lower)
 
     // 3. Fatura / extrato recebido (PDF, PNG, JPEG, DOCX) -> Passo 1 (leitura exclusiva do KofDB)
-    if (!isSpendNearInvoice && (lower.contains("fatura") || lower.contains("extrato") || lower.contains(".pdf") || lower.contains(".docx") || lower.contains(".jpeg") || lower.contains(".jpg") || lower.contains(".png"))) {
+    if (!isSpendNearInvoice && mentionsDocument(lower)) {
         var fname = extractFilenameFromChatMsg(msg)
         var docRow = findLatestFinancialDocumentRowByUser(userId)
         if (fname != "") {
@@ -1319,17 +1546,16 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
     }
 
     // 4. Registro de gastos por texto / voz (todas as 12 categorias + caixinha explicitamente citada + Source.VOICE)
-    var isQuestionQuery = lower.contains("?") || lower.contains("quanto ") || lower.contains("qual o pulso") || lower.contains("saldo") || lower.contains("disponível para") || lower.contains("disponivel para")
-    var isExpenseVerb = !isQuestionQuery && (lower.contains("gastei") || lower.contains("gasto") || lower.contains("comprei") || lower.contains("paguei") || lower.contains("pague") || lower.contains("lança") || lower.contains("lanca") || lower.contains("registra") || lower.contains("coloca") || lower.contains("fiz um pix") || lower.contains("transferi"))
-    var isImplicitTextExpense = !isQuestionQuery && !lower.contains("fatura") && !lower.contains("extrato") && !lower.contains("caixinha") && !lower.contains("limite") && !lower.contains("recebi") && !lower.contains("ganhei") && parseChatAmountPart(lower) > 0.0 && (classifyChatExpenseCategory(lower) != Category.OTHER || lower.contains(" em ") || lower.contains(" no ") || lower.contains(" na ") || lower.contains(" com "))
-    var isVoiceExpenseCandidate = source == Source.VOICE && !isQuestionQuery && !lower.contains("pulso") && parseChatAmountPart(lower) > 0.0
-    if ((isExpenseVerb || isImplicitTextExpense || isVoiceExpenseCandidate) && isAmbiguousBillPaymentOrPersonalPix(userId, lower)) {
+    var isQuestionQuery = lower.contains("?") || lower.contains("quanto ")
+    var isExpenseVerb = !isQuestionQuery && (lower.contains("gastei") || lower.contains("gasto") || lower.contains("comprei") || lower.contains("paguei"))
+    var isSpend = isSpendPhrase(userId, lower, source)
+    if (isSpend && isAmbiguousBillPaymentOrPersonalPix(userId, lower)) {
         return "Pergunta de segurança antes de lançar nas suas caixinhas: esse valor foi um gasto de consumo deste mês ou uma transferência pessoal / pagamento de fatura anterior? Se foi um gasto do mês, me diga em qual caixinha ou categoria quer registrar."
     }
-    if ((isExpenseVerb || isImplicitTextExpense || isVoiceExpenseCandidate) && isUncertainAmount(lower)) {
+    if (isSpend && isUncertainAmount(lower)) {
         return "Você me passou um valor aproximado, então ainda não salvei nada. Para eu não estimar nem inventar: quanto você gastou exatamente? Me diga com o valor em reais, por exemplo: gastei R$ 35 no almoço."
     }
-    if (isExpenseVerb || isImplicitTextExpense || isVoiceExpenseCandidate) {
+    if (isSpend) {
         var registeredCats: List<String> = listOf()
         var createdBoxes: List<String> = listOf()
         var editableCreatedBoxes: List<String> = listOf()
@@ -1337,6 +1563,7 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
         var bucketNotes: List<String> = listOf()
         var controlWarnings: List<String> = listOf()
         var fallbackUsed = false
+        var pendingSubjects: List<String> = listOf()
         // Datas e parcelas saem antes do corte em " e ", senao "entre os dias 10 e 12" viraria um gasto de 12.
         var rawParts = withoutDatesAndInstallments(msg).split(" e ")
         var today = localTodayIso()
@@ -1381,6 +1608,35 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
                 if (mentionedEnv == null && part.contains("caixinha ")) {
                     requestedName = extractCustomExpenseTopic(rawPart)
                 }
+                // O assunto dito e a descricao; sem assunto, o nome da categoria.
+                var description = spendSubject(rawPart)
+                if (description == "") {
+                    description = categoryLabel(catEnum).toLowerCase()
+                    if (catEnum == Category.AUTO) {
+                        description = "combustível"
+                    }
+                }
+                var dayText = day.substring(8, 10) + "/" + day.substring(5, 7) + "/" + day.substring(0, 4)
+                if (mentionedEnv == null && requestedName == "") {
+                    mentionedEnv = knownExpenseEnvelope(userId, description, catEnum)
+                    if (mentionedEnv == null) {
+                        // C3: salva sem caixinha e pergunta.
+                        persistTransactionWithoutBox(description, amt, catEnum, userId, source, spentAtIso(day))
+                        pendingSubjects.add(description)
+                        savedCents.add(toCents(amt))
+                        if (day != today && !pastDates.contains(dayText)) {
+                            pastDates.add(dayText)
+                        }
+                        var pendingName = categoryLabel(catEnum).toLowerCase()
+                        if (catEnum == Category.AUTO) {
+                            pendingName = "combustível"
+                        }
+                        if (!registeredCats.contains(pendingName)) {
+                            registeredCats.add(pendingName)
+                        }
+                        continue
+                    }
+                }
                 var box = resolveExpenseEnvelope(userId, mentionedEnv, requestedName, catEnum)
                 var boxLabel = envelopeDisplayName(box.envelope())
                 if (catEnum == Category.OTHER) {
@@ -1395,18 +1651,14 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
                 } else if (catEnum == Category.OTHER) {
                     catName = boxLabel.toLowerCase()
                 }
-                // Em "Outros" a descricao guarda o assunto dito, para a pessoa reconhecer o gasto depois.
-                var description = catName
+                if (spendSubject(rawPart) == "") {
+                    description = catName
+                }
                 if (box.fallback()) {
                     fallbackUsed = true
-                    var topic = extractCustomExpenseTopic(rawPart)
-                    if (topic != "") {
-                        description = topic.toLowerCase()
-                    }
                 }
                 var txRes = persistTransactionAt(description, amt, catEnum, "BRL", box.envelope().id, userId, source, spentAtIso(day))
                 savedCents.add(toCents(amt))
-                var dayText = day.substring(8, 10) + "/" + day.substring(5, 7) + "/" + day.substring(0, 4)
                 if (day != today && !pastDates.contains(dayText)) {
                     pastDates.add(dayText)
                 }
@@ -1513,6 +1765,9 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
                 if (savedCents.contains(installmentCents)) {
                     whereText = whereText + " Registrei só uma parcela de " + formatBrl(installmentCents) + ". As outras parcelas não foram lançadas."
                 }
+            }
+            if (!pendingSubjects.isEmpty()) {
+                whereText = whereText + " Salvei sem caixinha. " + pendingBoxQuestions(userId, pendingSubjects)
             }
             return "Beleza! Seus gastos (" + catsText + ") foram registrados." + boxText + warnText + " Seu pulso atual para terminar o mês no azul é de " + pNow + "/dia. Se quiser dar uma economizada, seu pulso é de " + pEco + "/dia." + whereText
         }
@@ -1879,9 +2134,19 @@ ChatSelectableItem reserveChoice(String id, String label, String subtitle, Strin
     return ChatSelectableItem(id, label, "Destino", "RESERVE", amountText, cents as Int, subtitle, false)
 }
 
+// Turno deterministico que a rota do chat chama antes de tudo (main.kf): declaracao de reserva ou gasto
+// avulso, os dois com cartao de opcoes. Null = segue o fluxo normal.
+InvoiceChatTurnResult? reserveDeclarationTurnFor(String userId, String message) {
+    var reserve = reserveProposalTurnFor(userId, message)
+    if (reserve != null) {
+        return reserve
+    }
+    return expenseTurnFor(userId, message)
+}
+
 // Turno do chat: salva a mensagem do usuário e a resposta, e devolve a
 // proposta com o checklist. Null quando a mensagem não é uma declaração.
-InvoiceChatTurnResult? reserveDeclarationTurnFor(String userId, String message) {
+InvoiceChatTurnResult? reserveProposalTurnFor(String userId, String message) {
     var lower = message.trim().toLowerCase()
     if (!isReserveDeclaration(lower)) {
         return null

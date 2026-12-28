@@ -943,6 +943,129 @@ String spentAtIso(String dayIso) {
     return time.formatInstantIso(day * 86400000 + 43200000 - tzOffsetMillis())
 }
 
+// Transacao + desconto do envelope + controle do onboarding numa unica transacao do banco,
+// isolada das outras requisicoes: com a ficha do DbConn.lock e em txConnection().
+TransactionEntity insertExpense(TransactionEntity entry, String userId, String? envId, Long amountCents) {
+    var saved: List<TransactionEntity> = listOf()
+    var token = DbConn.lock.receive()
+    try {
+        var tx = txConnection()
+        try {
+            // createdAt = instante do gasto (issue #44); descricao gravada literal via binds (PERS-15)
+            saved.add(insertTransactionAndSpend(tx, entry, userId, envId, amountCents))
+        } catch (String e) {
+            // Rollback ja feito pelo runtime; a conexao e descartada (pode ser ela que caiu) e o detalhe
+            // do banco nao vai para a resposta.
+            dropTxConnection()
+            log.warn("transacao desfeita (rollback)")
+            throw "Não foi possível gravar a transação."
+        }
+    } finally {
+        DbConn.lock.send(token)
+    }
+    return saved.get(0)
+}
+
+// Gasto salvo sem caixinha: a pessoa ainda vai escolher (C3). Nenhuma caixinha e criada aqui.
+TransactionEntity persistTransactionWithoutBox(String description, Double amount, Category category, String userId, Source source, String createdAt) {
+    if (amount <= 0.0) {
+        throw "Operação negada: O valor da transação deve ser maior que zero."
+    }
+    var none: String? = textOrNull("")
+    var amountCents = toCents(amount)
+    var entry = TransactionEntity("", description, amountCents, category, "BRL", userId, null, source, createdAt, none)
+    return insertExpense(entry, userId, none, amountCents)
+}
+
+// Caixinha que recebe o assunto sem perguntar (C3): a que tem o nome dele; a que a pessoa escolheu para o
+// mesmo assunto antes; a da categoria, quando o assunto e o nome dela. null = perguntar.
+EnvelopeEntity? knownExpenseEnvelope(String userId, String subject, Category category) {
+    var key = envelopeNameKey(subject)
+    var named = findEnvelopesByUserId(userId).filter((e: EnvelopeEntity) -> envelopeNameKey(envelopeDisplayName(e)) == key)
+    if (!named.isEmpty()) {
+        return named.get(0)
+    }
+    var chosen: List<EnvelopeEntity> = listOf()
+    var newest: Long = 0
+    for (var t in findTransactionsByUserIdAndCreatedAtAfter(userId, "2000-01-01")) {
+        var envId = t.envelopeId
+        if (envId != null && t.source != Source.INVOICE && envelopeNameKey(t.description) == key && t.id.toLong() > newest) {
+            var box = findEnvelopeById(userId, envId)
+            if (box != null) {
+                newest = t.id.toLong()
+                chosen.clear()
+                chosen.add(box)
+            }
+        }
+    }
+    if (!chosen.isEmpty()) {
+        return chosen.get(0)
+    }
+    if (isCategorySubject(subject, category)) {
+        return findCategoryEnvelope(userId, category)
+    }
+    return null
+}
+
+Bool isCategorySubject(String subject, Category category) {
+    var key = envelopeNameKey(subject)
+    return key == envelopeNameKey(categoryLabel(category)) || (category == Category.AUTO && key == "combustivel")
+}
+
+// Gasto mais novo do chat com este assunto e ainda sem caixinha. null = nada a escolher.
+TransactionEntity? latestBoxlessExpense(String userId, String subject) {
+    var key = envelopeNameKey(subject)
+    var found: List<TransactionEntity> = listOf()
+    var newest: Long = 0
+    for (var t in findTransactionsByUserIdAndCreatedAtAfter(userId, "2000-01-01")) {
+        if (t.envelopeId == null && t.source != Source.INVOICE && envelopeNameKey(t.description) == key && t.id.toLong() > newest) {
+            newest = t.id.toLong()
+            found.clear()
+            found.add(t)
+        }
+    }
+    if (found.isEmpty()) {
+        return null
+    }
+    return found.get(0)
+}
+
+// O transaction {} fica numa funcao propria, como em insertTransactionAndSpend. O "envelopeId = 0" no
+// UPDATE e a leitura com a ficha do lock impedem somar o mesmo gasto duas vezes.
+void moveExpenseToBoxOn(String tx, TransactionEntity expense, String userId, String envId) {
+    var user = findUserById(userId)
+    transaction {
+        db.execute(tx, "UPDATE \"transactionrow\" SET \"envelopeId\" = ? WHERE \"id\" = ? AND \"userId\" = ? AND \"envelopeId\" = 0", envId.toLong(), expense.id.toLong(), userId.toLong())
+        addEnvelopeSpentCentsOn(tx, userId, envId, expense.amountCents)
+        if (user != null) {
+            var moved = TransactionEntity(expense.id, expense.description, expense.amountCents, expense.category, expense.currency, userId, expense.bucket, expense.source, expense.createdAt, envId)
+            syncOnboardingControlSpentOn(tx, moved, user)
+        }
+    }
+}
+
+// false = o gasto ja tinha caixinha (botao tocado duas vezes).
+Bool attachExpenseToBox(String userId, String subject, String envId) {
+    var token = DbConn.lock.receive()
+    try {
+        var expense = latestBoxlessExpense(userId, subject)
+        if (expense == null) {
+            return false
+        }
+        var tx = txConnection()
+        try {
+            moveExpenseToBoxOn(tx, expense, userId, envId)
+        } catch (String e) {
+            dropTxConnection()
+            log.warn("transacao desfeita (rollback)")
+            throw "Não foi possível guardar o gasto na caixinha."
+        }
+        return true
+    } finally {
+        DbConn.lock.send(token)
+    }
+}
+
 // createdAt = instante do gasto: agora, ou o dia que a pessoa disse (spentAtIso).
 TransactionResult persistTransactionAt(String description, Double amount, Category category, String currency, String? envelopeId, String userId, Source source, String createdAt) {
     if (amount <= 0.0) {
@@ -976,27 +1099,8 @@ TransactionResult persistTransactionAt(String description, Double amount, Catego
     var envId = resolveEnvelopeId(userId, envelopeId, category)
     var amountCents = toCents(amount)
 
-    // Transacao + desconto do envelope + controle do onboarding numa unica transacao do banco,
-    // isolada das outras requisicoes: com a ficha do DbConn.lock e em txConnection().
-    var saved: List<TransactionEntity> = listOf()
-    var token = DbConn.lock.receive()
-    try {
-        var tx = txConnection()
-        try {
-            // createdAt = instante do gasto (issue #44); descricao gravada literal via binds (PERS-15)
-            saved.add(insertTransactionAndSpend(tx, TransactionEntity("", description, amountCents, category, currency, userId, null, source, createdAt, envId), userId, envId, amountCents))
-        } catch (String e) {
-            // Rollback ja feito pelo runtime; a conexao e descartada (pode ser ela que caiu) e o detalhe
-            // do banco nao vai para a resposta.
-            dropTxConnection()
-            log.warn("transacao desfeita (rollback)")
-            throw "Não foi possível gravar a transação."
-        }
-    } finally {
-        DbConn.lock.send(token)
-    }
-
-    var txOut = transactionEntityToOutput(saved.get(0))
+    var entry = TransactionEntity("", description, amountCents, category, currency, userId, null, source, createdAt, envId)
+    var txOut = transactionEntityToOutput(insertExpense(entry, userId, envId, amountCents))
     var envelopeCreated = !hadEnvelope && envId != null
     var rebalanced = envelopeCreated && autoCountBefore > 0 && user != null && onboardingCompleted(user)
     // Aviso de limite pela caixinha que recebeu o gasto. A linha de controle e por categoria: com o gasto numa
