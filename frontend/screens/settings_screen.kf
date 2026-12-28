@@ -161,9 +161,14 @@ View appearanceSwitch(Window w) {
         } else {
             AppState.themeMode = "dark"
         }
+        val token = SessionState.token
         mountScreen(w)
         spawn {
-            if (!savePreferences()) {
+            val ok = savePreferences()
+            if (SessionState.token != token) {
+                return
+            }
+            if (!ok) {
                 SettingsState.error = "Não foi possível salvar o tema: ele vale só nesta sessão."
             }
             mountScreen(w)
@@ -185,10 +190,15 @@ View prefToggle(Window w, Bool on, String id, Bool isEmail) {
         track.setStyle(switchTrackOffCss())
     }
     track.on("click", () -> {
+        val token = SessionState.token
         spawn {
             flipPref(isEmail)
             mountScreen(w)
-            if (!savePreferences()) {
+            val ok = savePreferences()
+            if (SessionState.token != token) {
+                return
+            }
+            if (!ok) {
                 flipPref(isEmail)
             }
             mountScreen(w)
@@ -212,11 +222,16 @@ View frequencySelect(Window w) {
     while (i < labels.size()) {
         val idx = i
         var b = Button(labels.get(i), () -> {
+            val token = SessionState.token
             spawn {
                 val previous = SettingsState.frequency
                 SettingsState.frequency = codes.get(idx)
                 mountScreen(w)
-                if (!savePreferences()) {
+                val ok = savePreferences()
+                if (SessionState.token != token) {
+                    return
+                }
+                if (!ok) {
                     SettingsState.frequency = previous
                 }
                 mountScreen(w)
@@ -289,9 +304,12 @@ submitSalaryEdit(Window w, String raw) {
         mountScreen(w)
         return
     }
+    val token = SessionState.token
     spawn {
         saveSalary(value)
-        mountScreen(w)
+        if (SessionState.token == token) {
+            mountScreen(w)
+        }
     }
 }
 
@@ -309,10 +327,13 @@ openPasswordReset(Window w) {
 
 View settingsScreen(Window w) {
     if (!SettingsState.loaded) {
+        val token = SessionState.token
         SettingsState.loaded = true
         spawn {
             loadPreferences()
-            mountScreen(w)
+            if (SessionState.token == token) {
+                mountScreen(w)
+            }
         }
     }
 
@@ -377,8 +398,8 @@ View settingsScreen(Window w) {
     account.setStyle(setSectionWrapCss())
 
     var logout = Button("Sair", () -> {
-        resetSettings()
         resetSession()
+        clearAllAccountState()
         navigateTo(w, "welcome")
     })
     logout.setId("btn-logout")

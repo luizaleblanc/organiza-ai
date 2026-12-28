@@ -33,14 +33,14 @@ Style chatWorkspaceRowMobileCss() = Style("display: flex; flex-direction: column
 Style chatSidebarColCss()    = themed(Style("display: flex; flex-direction: column; gap: 8; width: 220; flex-shrink: 0; padding: 14px 12px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 16"), Style("display: flex; flex-direction: column; gap: 8; width: 220; flex-shrink: 0; padding: 14px 12px; box-sizing: border-box; background: #12162A; border: 1px solid rgba(0,212,255,.18); border-radius: 16"))
 Style chatSidebarMobileCss() = themed(Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6; width: 100%; min-width: 0; flex-shrink: 0; padding: 8px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 12"), Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6; width: 100%; min-width: 0; flex-shrink: 0; padding: 8px; box-sizing: border-box; background: #12162A; border: 1px solid rgba(0,212,255,.18); border-radius: 12"))
 Style chatSidebarTitleCss()  = themed(Style("color: #6B7280; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 4px 4px; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 4px 4px; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style chatSessionBtnCss()    = themed(Style("outline: none; width: 100%; text-align: left; padding: 10px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid transparent; background: transparent; color: #4B5563; font-size: 0.875rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; width: 100%; text-align: left; padding: 10px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid transparent; background: transparent; color: #7B8EAD; font-size: 0.875rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style chatSessionBtnCss()    = themed(Style("outline: none; width: 100%; text-align: left; padding: 10px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid transparent; background: transparent; color: #6B7280; font-size: 0.875rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; width: 100%; text-align: left; padding: 10px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid transparent; background: transparent; color: #7B8EAD; font-size: 0.875rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style chatSessionActiveCss() = themed(Style("outline: none; width: 100%; text-align: left; padding: 10px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid rgba(37,99,235,.4); background: rgba(37,99,235,.1); color: #2563EB; font-size: 0.875rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; width: 100%; text-align: left; padding: 10px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid rgba(0,212,255,.45); background: rgba(0,212,255,.12); color: #00D4FF; font-size: 0.875rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style chatSessionBtnMobileCss() = themed(Style("outline: none; width: auto; min-height: 44; text-align: left; padding: 8px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid #E5E7EB; background: #FFFFFF; color: #4B5563; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; width: auto; min-height: 44; text-align: left; padding: 8px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid rgba(255,255,255,.1); background: #0A0D18; color: #7B8EAD; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style chatSessionBtnMobileCss() = themed(Style("outline: none; width: auto; min-height: 44; text-align: left; padding: 8px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid #E5E7EB; background: #FFFFFF; color: #6B7280; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; width: auto; min-height: 44; text-align: left; padding: 8px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid rgba(255,255,255,.1); background: #0A0D18; color: #7B8EAD; font-size: 0.8125rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style chatSessionActiveMobileCss() = themed(Style("outline: none; width: auto; min-height: 44; text-align: left; padding: 8px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid #2563EB; background: rgba(37,99,235,.1); color: #2563EB; font-size: 0.8125rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; width: auto; min-height: 44; text-align: left; padding: 8px 12px; box-sizing: border-box; border-radius: 10; border: 1px solid rgba(0,212,255,.45); background: rgba(0,212,255,.12); color: #00D4FF; font-size: 0.8125rem; font-weight: 700; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style chatBodyCss()          = Style("display: flex; flex-direction: column; gap: 12; width: 100%; flex: 1 1 0; min-height: 0; min-width: 0; padding-top: 10px; box-sizing: border-box")
 Style chatListCss()          = Style("display: flex; flex-direction: column-reverse; gap: 18; width: 100%; max-width: 1088; align-self: center; flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 16px 10px; box-sizing: border-box")
 Style chatBubbleAiCss()      = themed(Style("align-self: flex-start; max-width: 74%; background: #E5E7EB; color: #1A1D2E; border: none; border-radius: 20px 20px 20px 4px; padding: 18px 22px; font-size: 1.125rem; font-weight: 500; line-height: 1.4em; white-space: pre-wrap; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("align-self: flex-start; max-width: 74%; background: #1A1F3A; color: #F0F0F0; border: none; border-radius: 20px 20px 20px 4px; padding: 18px 22px; font-size: 1.125rem; font-weight: 500; line-height: 1.4em; white-space: pre-wrap; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style chatBubbleUserCss()    = themed(Style("align-self: flex-end; max-width: 62%; background: #2563EB; color: #FFFFFF; font-weight: 600; border: none; border-radius: 20px 20px 4px 20px; padding: 18px 22px; font-size: 1.125rem; line-height: 1.4em; white-space: pre-wrap; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("align-self: flex-end; max-width: 62%; background: #00C8F5; color: #06121C; font-weight: 600; border: none; border-radius: 20px 20px 4px 20px; padding: 18px 22px; font-size: 1.125rem; line-height: 1.4em; white-space: pre-wrap; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style chatBubbleUserCss()    = themed(Style("align-self: flex-end; max-width: 62%; background: #2563EB; color: #FFFFFF; font-weight: 600; border: none; border-radius: 20px 20px 4px 20px; padding: 18px 22px; font-size: 1.125rem; line-height: 1.4em; white-space: pre-wrap; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("align-self: flex-end; max-width: 62%; background: #00D4FF; color: #06121C; font-weight: 600; border: none; border-radius: 20px 20px 4px 20px; padding: 18px 22px; font-size: 1.125rem; line-height: 1.4em; white-space: pre-wrap; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style chatTypingCss()        = themed(Style("align-self: flex-start; max-width: 74%; display: inline-flex; align-items: center; gap: 10; background: #E5E7EB; color: #6B7280; border: none; border-radius: 20px 20px 20px 4px; padding: 18px 22px; font-size: 1rem; line-height: 1.4em; font-style: italic; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("align-self: flex-start; max-width: 74%; display: inline-flex; align-items: center; gap: 10; background: #1A1F3A; color: #7B8EAD; border: none; border-radius: 20px 20px 20px 4px; padding: 18px 22px; font-size: 1rem; line-height: 1.4em; font-style: italic; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style chatComposerCss()      = Style("display: flex; flex-direction: column; width: 100%; max-width: 1040; align-self: center; flex-shrink: 0; gap: 8")
 Style chatBarCss()           = themed(Style("display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12; width: 100%; min-height: 78; flex-shrink: 0; box-sizing: border-box; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 20; padding: 11px 12px; box-shadow: 0 8px 28px rgba(37,99,235,.08)"), Style("display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12; width: 100%; min-height: 78; flex-shrink: 0; box-sizing: border-box; background: #12162A; border: 1px solid rgba(0,212,255,.22); border-radius: 20; padding: 11px 12px; box-shadow: 0 8px 28px rgba(0,0,0,.2)"))
@@ -85,13 +85,13 @@ Style chatFooterRowCss()       = Style("display: flex; flex-direction: row; flex
 Style chatFooterBtnsCss()      = Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10; width: 100%")
 Style chatHalfBtnWrapCss()     = Style("flex: 1 1 180; min-width: 140")
 
-Style chatTrashBtnCss() = themed(Style("outline: none; display: inline-flex; align-items: center; justify-content: center; width: 44; height: 44; padding: 0; box-sizing: border-box; border: 1px solid rgba(220,38,38,.35); border-radius: 10; background: rgba(220,38,38,.06); cursor: pointer; flex-shrink: 0"), Style("outline: none; display: inline-flex; align-items: center; justify-content: center; width: 44; height: 44; padding: 0; box-sizing: border-box; border: 1px solid rgba(255,74,110,.35); border-radius: 10; background: rgba(255,74,110,.08); cursor: pointer; flex-shrink: 0"))
+Style chatTrashBtnCss() = themed(Style("outline: none; display: inline-flex; align-items: center; justify-content: center; width: 44; height: 44; padding: 0; box-sizing: border-box; border: 1px solid rgba(230,57,70,.35); border-radius: 10; background: rgba(230,57,70,.06); cursor: pointer; flex-shrink: 0"), Style("outline: none; display: inline-flex; align-items: center; justify-content: center; width: 44; height: 44; padding: 0; box-sizing: border-box; border: 1px solid rgba(255,74,110,.35); border-radius: 10; background: rgba(255,74,110,.08); cursor: pointer; flex-shrink: 0"))
 
 // Lixeira: apaga o histórico do chat (DELETE /api/chat/messages, o mesmo do
 // "Novo chat"). Ação destrutiva: pede confirmação no próprio cabeçalho.
 Style chatClearAskCss()    = themed(Style("color: #1A1D2E; font-size: 0.875rem; font-weight: 600; margin: 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #F0F0F0; font-size: 0.875rem; font-weight: 600; margin: 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style chatClearCancelCss() = themed(Style("outline: none; height: 40; min-width: 44; padding: 0 14px; border-radius: 10; border: 1px solid #D1D5DB; background: transparent; color: #1A1D2E; font-size: 0.875rem; font-weight: 600; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; height: 40; min-width: 44; padding: 0 14px; border-radius: 10; border: 1px solid rgba(255,255,255,.2); background: transparent; color: #F0F0F0; font-size: 0.875rem; font-weight: 600; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style chatClearDangerCss() = themed(Style("outline: none; height: 40; min-width: 44; padding: 0 14px; border-radius: 10; border: 1px solid #DC2626; background: #DC2626; color: #FFFFFF; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; height: 40; min-width: 44; padding: 0 14px; border-radius: 10; border: 1px solid #FF4A6E; background: rgba(255,74,110,.16); color: #FF4A6E; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style chatClearCancelCss() = themed(Style("outline: none; height: 40; min-width: 44; padding: 0 14px; border-radius: 10; border: 1px solid #E5E7EB; background: transparent; color: #1A1D2E; font-size: 0.875rem; font-weight: 600; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; height: 40; min-width: 44; padding: 0 14px; border-radius: 10; border: 1px solid rgba(255,255,255,.2); background: transparent; color: #F0F0F0; font-size: 0.875rem; font-weight: 600; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style chatClearDangerCss() = themed(Style("outline: none; height: 40; min-width: 44; padding: 0 14px; border-radius: 10; border: 1px solid #E63946; background: rgba(230,57,70,.12); color: #1A1D2E; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; height: 40; min-width: 44; padding: 0 14px; border-radius: 10; border: 1px solid #FF4A6E; background: rgba(255,74,110,.16); color: #FF4A6E; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 
 View chatTrashButton(Window w) {
     if (ChatUi.confirmClear) {
@@ -107,9 +107,12 @@ View chatTrashButton(Window w) {
         no.setStyle(chatClearCancelCss())
         var yes = Button("Apagar", () -> {
             ChatUi.confirmClear = false
+            val token = SessionState.token
             spawn {
                 clearChatHistoryWith(false)
-                mountScreen(w)
+                if (SessionState.token == token) {
+                    mountScreen(w)
+                }
             }
         })
         yes.setId("chat-clear-confirm")
@@ -154,9 +157,12 @@ View newChatTopButton(Window w) {
     btn.setStyle(chatNewTopBtnCss())
     btn.bind(inner)
     btn.on("click", () -> {
+        val token = SessionState.token
         spawn {
             clearChatHistory()
-            mountScreen(w)
+            if (SessionState.token == token) {
+                mountScreen(w)
+            }
         }
     })
     return btn
@@ -186,17 +192,20 @@ Label chatBubble(String role, String text, String id) {
     return b
 }
 
-submitInteractionPrompt(Window w, String prompt) {
+submitInteractionPrompt(Window w, String prompt, String documentId) {
     var text = prompt.trim()
     if (text == "" || ChatUi.blocked) { return }
+    val token = SessionState.token
     queueChatMessage(text)
     ChatUi.draft = ""
     ChatUi.error = ""
     mountScreen(w)
     spawn {
-        sendChatMessage(text)
-        invalidateFinancialCaches()
-        mountScreen(w)
+        sendChatAction(text, documentId)
+        if (SessionState.token == token) {
+            invalidateFinancialCaches()
+            mountScreen(w)
+        }
     }
 }
 
@@ -337,27 +346,34 @@ addDetailsBlock(Window w, List<View> content, ChatInteractionResponse interactio
     }
 }
 
-addOptionButtons(Window w, List<View> content, List<ChatInteractionOptionResponse> options) {
-    // Education First: "Entender meus gastos" sempre primeiro, qualquer que seja
-    // a ordem enviada pelo backend. Sem contadores nos botões (só os itens).
+// Ordem e texto das ações da leitura vêm do id (contrato C1).
+List<String> readingOptionIds() = listOf("opt_understand_expenses", "opt_organize_caixinhas", "opt_view_expenses", "opt_review_movements")
+
+String readingOptionLabel(ChatInteractionOptionResponse option) {
+    if (option.id() == "opt_understand_expenses") { return "Entender meus gastos" }
+    if (option.id() == "opt_organize_caixinhas") { return "Organizar meus gastos" }
+    if (option.id() == "opt_view_expenses") { return "Entender como gastei nesse período" }
+    if (option.id() == "opt_review_movements") { return "Revisar movimentações" }
+    return option.label()
+}
+
+addOptionButtons(Window w, List<View> content, List<ChatInteractionOptionResponse> options, String documentId) {
+    // Só entra o que o backend mandou; id desconhecido fica no fim, com o texto dele.
     var ordered: List<ChatInteractionOptionResponse> = listOf()
-    for (var o in options) {
-        if (o.id() == "opt_understand_expenses") { ordered.add(o) }
+    for (var id in readingOptionIds()) {
+        for (var o in options) {
+            if (o.id() == id) { ordered.add(o) }
+        }
     }
     for (var o in options) {
-        if (o.id() != "opt_understand_expenses") { ordered.add(o) }
+        if (!readingOptionIds().contains(o.id())) { ordered.add(o) }
     }
     var actions: List<View> = listOf()
     for (var option in ordered) {
-        val actionPrompt = option.label()
-        var label = actionPrompt
-        // A tag é só visual: a mensagem enviada ao chat continua sendo o label.
-        if (option.id() == "opt_understand_expenses") {
-            label = label + " (recomendado)"
-        }
-        var action = Button(label, () -> submitInteractionPrompt(w, actionPrompt))
+        val label = readingOptionLabel(option)
+        var action = Button(label, () -> submitInteractionPrompt(w, label, documentId))
         action.setId("chat-interaction-option-" + option.id())
-        action.setAccessibleName(option.label())
+        action.setAccessibleName(label)
         action.setStyle(chatInteractionActionCss())
         actions.add(action)
     }
@@ -517,7 +533,7 @@ View chatInteractionCard(Window w) {
         if (summary != null && summary.pendingCount() > 0) {
             var warnTitle = Label("Algumas movimentações (" + summary.pendingText() + ") aguardam sua revisão. Elas não são salvas sem você escolher a categoria.")
             warnTitle.setStyle(chatInteractionTextCss())
-            var revBtn = Button("Revisar movimentações", () -> submitInteractionPrompt(w, "Revisar movimentações"))
+            var revBtn = Button("Revisar movimentações", () -> submitInteractionPrompt(w, "Revisar movimentações", interactionDocumentId(interaction)))
             revBtn.setId("chat-reg-review-shortcut")
             revBtn.setStyle(chatInteractionActionCss())
             var noticeBox = Column(listOf(warnTitle, revBtn))
@@ -621,10 +637,13 @@ View chatInteractionCard(Window w) {
                 mountScreen(w)
                 return
             }
+            val token = SessionState.token
             spawn {
                 confirmInvoiceRegistrationAction(interaction)
-                invalidateFinancialCaches()
-                mountScreen(w)
+                if (SessionState.token == token) {
+                    invalidateFinancialCaches()
+                    mountScreen(w)
+                }
             }
         })
         if (ChatUi.interactionBusy) {
@@ -679,10 +698,13 @@ View chatInteractionCard(Window w) {
             cancelBtn.setDisabled(true)
         }
         var confirmBtn = primaryButton(confirmLabel, "chat-reserve-confirm", false, () -> {
+            val token = SessionState.token
             spawn {
                 confirmReserveDeclarationAction(interaction)
-                invalidateFinancialCaches()
-                mountScreen(w)
+                if (SessionState.token == token) {
+                    invalidateFinancialCaches()
+                    mountScreen(w)
+                }
             }
         })
         if (ChatUi.interactionBusy || countSelectedItems(items) != 1) {
@@ -703,9 +725,12 @@ View chatInteractionCard(Window w) {
         val items = interaction.items()
         seedSuggestedCategories(items)
         if (!EnvState.loaded && !EnvState.loading) {
+            val token = SessionState.token
             spawn {
                 try { loadEnvelopes() } catch (String e) {}
-                mountScreen(w)
+                if (SessionState.token == token) {
+                    mountScreen(w)
+                }
             }
         }
         var prompt = Label(interaction.prompt())
@@ -766,10 +791,13 @@ View chatInteractionCard(Window w) {
                     ChatUi.newBoxName = boxField.text()
                 })
                 var createBtn = primaryButton("Criar caixinha", "chat-assign-new-box-create", false, () -> {
+                    val token = SessionState.token
                     spawn {
                         createBoxFromReview(interaction)
-                        invalidateEnvelopes()
-                        mountScreen(w)
+                        if (SessionState.token == token) {
+                            invalidateEnvelopes()
+                            mountScreen(w)
+                        }
                     }
                 })
                 var closeBtn = secondaryButton("Cancelar", "chat-assign-new-box-cancel", false, () -> {
@@ -835,10 +863,13 @@ View chatInteractionCard(Window w) {
                 mountScreen(w)
                 return
             }
+            val token = SessionState.token
             spawn {
                 assignAndRegisterAction(interaction)
-                invalidateFinancialCaches()
-                mountScreen(w)
+                if (SessionState.token == token) {
+                    invalidateFinancialCaches()
+                    mountScreen(w)
+                }
             }
         })
         var assignable = 0
@@ -927,13 +958,16 @@ View chatInteractionCard(Window w) {
         var totalRow = Row(listOf(tl, tv))
         totalRow.setStyle(chatFooterRowCss())
         content.add(totalRow)
-        addOptionButtons(w, content, interaction.options())
+        addOptionButtons(w, content, interaction.options(), interactionDocumentId(interaction))
     } else if (kind == "REVIEW_CHECKLIST") {
         ensureSelectionInitialized(interaction)
         if (!EnvState.loaded && !EnvState.loading) {
+            val token = SessionState.token
             spawn {
                 try { loadEnvelopes() } catch (String e) {}
-                mountScreen(w)
+                if (SessionState.token == token) {
+                    mountScreen(w)
+                }
             }
         }
         val items = interaction.items()
@@ -993,10 +1027,13 @@ View chatInteractionCard(Window w) {
                     ChatUi.newBoxName = boxField.text()
                 })
                 var createBtn = primaryButton("Criar caixinha", "chat-rev-new-box-create", false, () -> {
+                    val token = SessionState.token
                     spawn {
                         createBoxFromReview(interaction)
-                        invalidateEnvelopes()
-                        mountScreen(w)
+                        if (SessionState.token == token) {
+                            invalidateEnvelopes()
+                            mountScreen(w)
+                        }
                     }
                 })
                 var closeBtn = secondaryButton("Cancelar", "chat-rev-new-box-cancel", false, () -> {
@@ -1072,10 +1109,13 @@ View chatInteractionCard(Window w) {
                 mountScreen(w)
                 return
             }
+            val token = SessionState.token
             spawn {
                 confirmReviewPerItemAction(interaction)
-                invalidateFinancialCaches()
-                mountScreen(w)
+                if (SessionState.token == token) {
+                    invalidateFinancialCaches()
+                    mountScreen(w)
+                }
             }
         })
         if (ChatUi.interactionBusy || items.size == 0) {
@@ -1090,7 +1130,7 @@ View chatInteractionCard(Window w) {
         revBtns.setStyle(chatFooterBtnsCss())
         content.add(revBtns)
 
-        var gotoRegBtn = Button("Ir para registro da fatura", () -> submitInteractionPrompt(w, "Organizar caixinhas"))
+        var gotoRegBtn = Button("Ir para registro da fatura", () -> submitInteractionPrompt(w, "Organizar caixinhas", interactionDocumentId(interaction)))
         gotoRegBtn.setId("chat-rev-goto-register")
         gotoRegBtn.setStyle(chatInteractionActionCss())
         content.add(gotoRegBtn)
@@ -1162,9 +1202,12 @@ View chatInteractionCard(Window w) {
         cancelCatWrap.bind(cancelCatBtn)
 
         var applyCatBtn = primaryButton("Ver categorias selecionadas", "chat-cat-apply", false, () -> {
+            val token = SessionState.token
             spawn {
                 applyViewCategoriesAction(interaction)
-                mountScreen(w)
+                if (SessionState.token == token) {
+                    mountScreen(w)
+                }
             }
         })
         if (ChatUi.interactionBusy) {
@@ -1178,7 +1221,7 @@ View chatInteractionCard(Window w) {
         catBtns.setStyle(chatFooterBtnsCss())
         content.add(catBtns)
 
-        var regCta = Button("Registrar gastos nas caixinhas", () -> submitInteractionPrompt(w, "Organizar caixinhas"))
+        var regCta = Button("Registrar gastos nas caixinhas", () -> submitInteractionPrompt(w, "Organizar caixinhas", interactionDocumentId(interaction)))
         regCta.setId("chat-cat-goto-register")
         regCta.setStyle(chatInteractionActionCss())
         content.add(regCta)
@@ -1187,6 +1230,59 @@ View chatInteractionCard(Window w) {
         dashCta.setId("chat-cat-goto-dash")
         dashCta.setStyle(chatInteractionActionCss())
         content.add(dashCta)
+    } else if (kind == "BOX_SUGGESTION") {
+        // C3: gasto avulso salvo sem caixinha; o usuário decide criar a caixinha
+        // do assunto (opt_box_new) ou usar a da categoria (opt_box_category).
+        val pText = interaction.prompt().trim()
+        if (pText != "") {
+            var promptLbl = Label(pText)
+            promptLbl.setId("chat-box-suggestion-prompt")
+            promptLbl.setStyle(chatInteractionSubTitleCss())
+            content.add(promptLbl)
+        }
+        val rawOptions = interaction.options()
+        var ordered: List<ChatInteractionOptionResponse> = listOf()
+        for (var id in listOf("opt_box_new", "opt_box_category")) {
+            for (var o in rawOptions) {
+                if (o.id() == id) { ordered.add(o) }
+            }
+        }
+        for (var o in rawOptions) {
+            if (o.id() != "opt_box_new" && o.id() != "opt_box_category") { ordered.add(o) }
+        }
+        val busy = ChatUi.sending || ChatUi.blocked
+        var btnList: List<View> = listOf()
+        for (var opt in ordered) {
+            val label = opt.label()
+            val btnId = "chat-interaction-option-" + opt.id()
+            var btn = secondaryButton(label, btnId, false, () -> {
+                if (ChatUi.sending || ChatUi.blocked) {
+                    return
+                }
+                submitInteractionPrompt(w, label, "")
+            })
+            if (busy) {
+                btn.setDisabled(true)
+            }
+            btnList.add(btn)
+        }
+        if (btnList.size > 0) {
+            var optStack = Column(btnList)
+            optStack.setId("chat-interaction-options")
+            optStack.setStyle(Style("display: flex; flex-direction: column; gap: 10; width: 100%"))
+            content.add(optStack)
+        }
+        var note = Label("Se preferir não responder agora, seu gasto continua salvo no Dashboard sem caixinha.")
+        note.setId("chat-box-suggestion-note")
+        note.setStyle(chatInteractionMutedCss())
+        content.add(note)
+        var dismissBtn = Button("Fechar", () -> {
+            cancelInteractiveTemplate()
+            mountScreen(w)
+        })
+        dismissBtn.setId("chat-box-suggestion-dismiss")
+        dismissBtn.setStyle(chatInteractionDetailCss())
+        content.add(dismissBtn)
     } else if (kind == "INVOICE_REGISTERED") {
         val summary = interaction.summary()
         var okText = "Gastos confirmados e salvos nas suas caixinhas."
@@ -1244,7 +1340,7 @@ View chatInteractionCard(Window w) {
         var prompt = Label(interaction.prompt())
         prompt.setStyle(chatInteractionSubTitleCss())
         content.add(prompt)
-        addOptionButtons(w, content, interaction.options())
+        addOptionButtons(w, content, interaction.options(), interactionDocumentId(interaction))
     }
 
     var card = Column(content)
@@ -1350,11 +1446,15 @@ ensureChatLoaded(Window w) {
     if (SessionState.token == "" || ChatUi.loadedFor == SessionState.token) {
         return
     }
-    ChatUi.loadedFor = SessionState.token
+    val token = SessionState.token
+    resetChatUi()
+    ChatUi.loadedFor = token
     ChatUi.loading = true
     spawn {
         loadChat()
-        mountScreen(w)
+        if (SessionState.token == token) {
+            mountScreen(w)
+        }
     }
 }
 
@@ -1459,14 +1559,17 @@ View chatScreen(Window w) {
     bar.onSubmit(() -> {
         var text = field.text().trim()
         if (text != "" && !ChatUi.blocked) {
+            val token = SessionState.token
             queueChatMessage(text)
             ChatUi.draft = ""
             ChatUi.error = ""
             mountScreen(w)
             spawn {
                 sendChatMessage(text)
-                invalidateFinancialCaches()
-                mountScreen(w)
+                if (SessionState.token == token) {
+                    invalidateFinancialCaches()
+                    mountScreen(w)
+                }
             }
         }
     })

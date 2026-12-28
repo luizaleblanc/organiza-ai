@@ -16,6 +16,9 @@ import components.form_widgets
 // `sendOnboardingAndChips` envia POST /api/users/onboarding antes de
 // POST /api/envelopes/from-chips (o backend exige onboarding concluído antes
 // de criar as caixinhas) e navega para `onb_result`.
+// Envio retomável: cada etapa confirmada fica em OnboardingState.sent*; tentar
+// de novo repete só o que falta. A reserva soma a cada chamada no servidor,
+// então nunca é reenviada depois de um sucesso.
 // =============================================================================
 
 class ResultState {
@@ -31,6 +34,7 @@ sendOnboardingAndChips(Window w, List<String> fixed, List<String> variable) {
     if (OnboardingState.submitting) {
         return
     }
+    val token = SessionState.token
     OnboardingState.submitting = true
     AppState.formError = ""
     mountScreen(w)
@@ -38,29 +42,47 @@ sendOnboardingAndChips(Window w, List<String> fixed, List<String> variable) {
     if (OnboardingState.hasDebt) {
         debt = parseMoney(OnboardingState.debtAmount)
     }
+    var err = ""
     try {
-        val result = submitOnboarding(parseMoney(OnboardingState.salary), OnboardingState.incomeType, OnboardingState.hasDebt, debt)
-        ResultState.last = result
-        submitChips(fixed, variable)
-        if (OnboardingState.savingsChoice == "YES" && OnboardingState.savingsAmount.trim() != "") {
+        val profile = OnboardingState.salary + "|" + OnboardingState.incomeType + "|" + String.valueOf(OnboardingState.hasDebt) + "|" + String.valueOf(debt)
+        if (SessionState.token == token && OnboardingState.sentProfile != profile) {
+            ResultState.last = submitOnboarding(parseMoney(OnboardingState.salary), OnboardingState.incomeType, OnboardingState.hasDebt, debt)
+            if (SessionState.token == token) {
+                OnboardingState.sentProfile = profile
+            }
+        }
+        if (SessionState.token == token && (!fixed.isEmpty() || !variable.isEmpty())) {
+            val chips = OnboardingState.fixedChips + "|" + OnboardingState.variableChips
+            if (OnboardingState.sentChips != chips) {
+                submitChips(fixed, variable)
+                if (SessionState.token == token) {
+                    OnboardingState.sentChips = chips
+                }
+            }
+        }
+        if (SessionState.token == token && !OnboardingState.sentSavings && OnboardingState.savingsChoice == "YES" && OnboardingState.savingsAmount.trim() != "") {
             val initialSavings = parseMoney(OnboardingState.savingsAmount)
             if (initialSavings > 0.0) {
                 submitInitialSavings(initialSavings)
+                if (SessionState.token == token) {
+                    OnboardingState.sentSavings = true
+                }
             }
         }
-        invalidateFinancialCaches()
-        OnboardingState.submitting = false
-        navigateTo(w, "onb_result")
     } catch (String e) {
-        OnboardingState.submitting = false
-        if (SessionState.token == "") {
-            AppState.formError = msgSessionExpired()
-            navigateTo(w, "login")
-        } else {
-            AppState.formError = e
-            mountScreen(w)
-        }
+        err = e
     }
+    if (SessionState.token != token) {
+        return
+    }
+    OnboardingState.submitting = false
+    if (err != "") {
+        AppState.formError = err
+        mountScreen(w)
+        return
+    }
+    invalidateFinancialCaches()
+    navigateTo(w, "onb_result")
 }
 
 Int resultBarWidth() {
@@ -172,6 +194,8 @@ View onbResultScreen(Window w) {
     }
     items.add(resultInfoCard())
     items.add(buttonBlock(primaryButton("Começar a organizar", "btn-start", false, () -> navigateTo(w, "dashboard"))))
+    items.add(buttonBlock(secondaryButton("Enviar fatura no Organiza AI", "btn-start-chat", false, () -> navigateTo(w, "chat"))))
+    items.add(buttonBlock(secondaryButton("Ver minhas caixinhas", "btn-start-envelopes", false, () -> navigateTo(w, "envelopes"))))
 
     return onbBody(items, onbColumn540Css())
 }

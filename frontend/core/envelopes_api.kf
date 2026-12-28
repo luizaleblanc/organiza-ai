@@ -73,6 +73,7 @@ String envelopeErrorMessage(String body) {
 String msgEnvelopeBucket() = "Esse grupo não existe no seu modelo de orçamento. Escolha um dos grupos sugeridos."
 
 invalidateEnvelopes() {
+    AppState.dataRevision = AppState.dataRevision + 1
     EnvState.loaded = false
     EnvState.loadedFor = ""
 }
@@ -92,6 +93,7 @@ resetEnvelopes() {
     EnvState.editingNameDraft = ""
     EnvState.editingLimit = ""
     EnvState.buckets = listOf()
+    resetNewEnvelopeForm()
 }
 
 List<EnvelopeItem> decodeEnvelopeItemsOrThrow(String raw) {
@@ -111,41 +113,64 @@ List<EnvelopeItem> decodeEnvelopeItemsOrThrow(String raw) {
 
 // Carrega o overview; falha vira EnvState.loadError (texto fixo em PT) e limpa raw.
 loadEnvelopes() {
+    val token = SessionState.token
     EnvState.loading = true
     EnvState.loadError = ""
+    var revision = AppState.dataRevision
     try {
-        val raw = getOrThrow("/api/envelopes/overview")
-        decodeEnvelopeItemsOrThrow(raw)
-        EnvState.raw = raw
-        EnvState.loadedFor = SessionState.token
+        var raw = getOrThrow("/api/envelopes/overview")
+        // Algo mudou durante a busca: a resposta pode ser anterior à mudança.
+        while (SessionState.token == token && revision != AppState.dataRevision) {
+            revision = AppState.dataRevision
+            raw = getOrThrow("/api/envelopes/overview")
+        }
+        if (SessionState.token == token) {
+            decodeEnvelopeItemsOrThrow(raw)
+            EnvState.raw = raw
+            EnvState.loadedFor = token
+        }
     } catch (String e) {
-        EnvState.raw = ""
-        EnvState.loadError = e
+        if (SessionState.token == token) {
+            EnvState.raw = ""
+            EnvState.loadError = e
+        }
+    }
+    if (SessionState.token != token) {
+        return
     }
     if (SessionState.token != "" && EnvState.loadError == "") {
         loadBuckets()
     } else {
         EnvState.buckets = listOf()
     }
-    EnvState.loaded = true
+    if (SessionState.token != token) {
+        return
+    }
+    // Mudança durante loadBuckets: fica por carregar e o próximo render busca de novo.
+    EnvState.loaded = revision == AppState.dataRevision
     EnvState.loading = false
 }
 
 // Buckets do modelo atual; falha deixa a lista vazia e a tela usa os grupos do overview.
 loadBuckets() {
+    val token = SessionState.token
     try {
         val raw = getOrThrow("/api/budgets/balance")
-        if (!raw.trim().startsWith("{")) {
-            EnvState.buckets = listOf()
-            return
+        if (SessionState.token == token) {
+            if (!raw.trim().startsWith("{")) {
+                EnvState.buckets = listOf()
+            } else {
+                var names: List<String> = listOf()
+                for (var b in json.decode<EnvBalance>(raw).buckets()) {
+                    names.add(b.name())
+                }
+                EnvState.buckets = names
+            }
         }
-        var names: List<String> = listOf()
-        for (var b in json.decode<EnvBalance>(raw).buckets()) {
-            names.add(b.name())
-        }
-        EnvState.buckets = names
     } catch (String e) {
-        EnvState.buckets = listOf()
+        if (SessionState.token == token) {
+            EnvState.buckets = listOf()
+        }
     }
 }
 

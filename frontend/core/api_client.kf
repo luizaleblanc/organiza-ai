@@ -2,6 +2,7 @@ package core
 
 import kof.http
 import core.app_state
+import core.navigation
 
 // =============================================================================
 // Cliente HTTP do frontend (Batch 2, design §2.3 e §4.2)
@@ -15,22 +16,36 @@ import core.app_state
 // (core/auth_api.kf).
 // =============================================================================
 
-String apiHeaders() {
+String apiHeadersFor(String token) {
     var headers = "Content-Type: application/json"
-    if (SessionState.token != "") {
-        headers = "Authorization: Bearer " + SessionState.token + "\n" + headers
+    if (token != "") {
+        headers = "Authorization: Bearer " + token + "\n" + headers
     }
     return headers
 }
 
+String apiHeaders() = apiHeadersFor(SessionState.token)
+
+// Erro de API = corpo {"error": ...} (4xx). O texto nunca vai para a tela.
+Bool isApiError(String body) = body.startsWith("{\"error\"")
+
+String handleUnauthorizedBody(String reqToken, String body) {
+    if (isApiError(body) && body.contains("Token ausente")) {
+        expireSessionIfCurrent(reqToken)
+    }
+    return body
+}
+
 String apiGet(String path) {
-    val h = spawn http.get(path, apiHeaders())
-    return await h
+    val reqToken = SessionState.token
+    val h = spawn http.get(path, apiHeadersFor(reqToken))
+    return handleUnauthorizedBody(reqToken, await h)
 }
 
 String apiPost(String path, String payload) {
-    val h = spawn http.post(path, payload, apiHeaders())
-    return await h
+    val reqToken = SessionState.token
+    val h = spawn http.post(path, payload, apiHeadersFor(reqToken))
+    return handleUnauthorizedBody(reqToken, await h)
 }
 
 // PUT/DELETE (Batch 3, F0): mesmo transporte de apiGet/apiPost. No alvo js
@@ -39,8 +54,9 @@ String apiPost(String path, String payload) {
 // 0.6.7, Edge headless contra o backend H2: PUT /api/users/me/preferences e
 // DELETE /api/envelopes/:id).
 String apiPut(String path, String payload) {
-    val h = spawn http.put(path, payload, apiHeaders())
-    return await h
+    val reqToken = SessionState.token
+    val h = spawn http.put(path, payload, apiHeadersFor(reqToken))
+    return handleUnauthorizedBody(reqToken, await h)
 }
 
 // PATCH (Batch 3, Z): mesmo padrão de apiPut. http.patch está na tabela do
@@ -48,14 +64,13 @@ String apiPut(String path, String payload) {
 // kofHttpPatchHeaders (JsRuntimeOps no 0.6.6 e 0.6.7); medido no Edge headless
 // com PATCH /api/users/me/salary.
 String apiPatch(String path, String payload) {
-    val h = spawn http.patch(path, payload, apiHeaders())
-    return await h
+    val reqToken = SessionState.token
+    val h = spawn http.patch(path, payload, apiHeadersFor(reqToken))
+    return handleUnauthorizedBody(reqToken, await h)
 }
 
 String apiDelete(String path) {
-    val h = spawn http.delete(path, apiHeaders())
-    return await h
+    val reqToken = SessionState.token
+    val h = spawn http.delete(path, apiHeadersFor(reqToken))
+    return handleUnauthorizedBody(reqToken, await h)
 }
-
-// Erro de API = corpo {"error": ...} (4xx). O texto nunca vai para a tela.
-Bool isApiError(String body) = body.startsWith("{\"error\"")

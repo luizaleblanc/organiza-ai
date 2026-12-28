@@ -6,6 +6,7 @@ import core.app_state
 import core.navigation
 import components.brand_mark
 import components.icons
+import components.form_widgets
 
 // =============================================================================
 // Navegação do shell autenticado (Batch 3, T0)
@@ -247,5 +248,26 @@ View buildNavBar(Window w) {
         bottomTabItem(w, "settings", "Config")))
     row.setId("bottom-tab")
     row.setStyle(bottomTabFixedCss())
+    return row
+}
+
+// ---- Atalhos entre as três abas --------------------------------------------
+// Chips discretos (raio 20) no Dashboard e nas Caixinhas; ids "goto-<rota>".
+
+String shortcutLabel(String route) {
+    if (route == "chat") { return "Falar com o Organiza AI" }
+    if (route == "envelopes") { return "Ver minhas caixinhas" }
+    return "Abrir Dashboard"
+}
+
+View tabShortcuts(Window w, List<String> routes) {
+    var chips: List<View> = listOf()
+    for (var r in routes) {
+        val route = r
+        chips.add(chip(shortcutLabel(route), "goto-" + route, false, () -> navigateTo(w, route)))
+    }
+    var row = Row(chips)
+    row.setId("tab-shortcuts")
+    row.setStyle(chipGroupCss())
     return row
 }

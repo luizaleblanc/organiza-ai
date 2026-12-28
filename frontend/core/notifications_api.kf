@@ -21,6 +21,11 @@ class NotifState {
     static Bool loaded = false
 }
 
+resetNotifications() {
+    NotifState.raw = ""
+    NotifState.loaded = false
+}
+
 // Lança a mensagem fixa da tela (msgNetwork/msgSessionExpired/msgGeneric).
 String fetchNotificationsRaw() = getOrThrow("/api/notifications")
 

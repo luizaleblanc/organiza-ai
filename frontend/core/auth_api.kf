@@ -36,10 +36,10 @@ String msgForgotUnavailable() = "Recuperação de senha indisponível no momento
 String msgForgotSent() = "Se o e-mail estiver cadastrado, enviamos um código de 6 números. Ele vale por 30 minutos."
 String msgResetDone() = "Senha alterada. Entre com a nova senha."
 
-// Mensagem fixa para um corpo {"error"...}. Token inválido limpa a sessão.
+// Mensagem fixa para um corpo {"error"...}. O 401 já é tratado em api_client.kf
+// comparando o token da requisição com o token ativo, evitando derrubar outra conta.
 String apiErrorMessage(String body) {
     if (body.contains("Token ausente")) {
-        resetSession()
         return msgSessionExpired()
     }
     if (body.contains("Muitas tentativas")) {
@@ -412,10 +412,13 @@ String resetPassword(String email, String token, String password) {
 
 // GET /api/users/me; grava nome, e-mail e tier na sessão.
 MeResponse me() {
+    val token = SessionState.token
     val profile = json.decode<MeResponse>(getOrThrow("/api/users/me"))
-    SessionState.userName = profile.name()
-    SessionState.userEmail = profile.email()
-    SessionState.tier = profile.tier()
+    if (SessionState.token == token) {
+        SessionState.userName = profile.name()
+        SessionState.userEmail = profile.email()
+        SessionState.tier = profile.tier()
+    }
     return profile
 }
 
