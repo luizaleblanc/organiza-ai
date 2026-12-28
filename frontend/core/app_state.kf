@@ -30,6 +30,9 @@ class AppState {
     // ativa; navigateTo limpa os dois ao trocar de rota.
     static String loadError = ""
     static Bool loading = false
+    // Sobe a cada mudança nos dados financeiros (invalidateEnvelopes e
+    // invalidateDashboard). Um GET que começou antes da mudança é refeito.
+    static Int dataRevision = 0
 }
 
 class SessionState {
@@ -63,9 +66,15 @@ class OnboardingState {
     static String savingsAmount = ""
     // Telas 6/6.1/Poupança: envio em andamento (um toque = uma chamada).
     static Bool submitting = false
-    // Etapa 4 (chips): selecionados separados por "," (defaults dos artefatos).
-    static String fixedChips = "Aluguel,Contas,Transporte"
-    static String variableChips = "Alimentação,Delivery"
+    // Envio retomável (sendOnboardingAndChips): o que o servidor já confirmou nesta
+    // sessão. As duas primeiras guardam o conteúdo enviado; se a pessoa muda a
+    // resposta, a etapa vai de novo. A reserva soma no servidor: nunca se repete.
+    static String sentProfile = ""
+    static String sentChips = ""
+    static Bool sentSavings = false
+    // Etapa 4 (chips): sugestões opcionais, nenhuma marcada por padrão.
+    static String fixedChips = ""
+    static String variableChips = ""
 }
 
 // Deprecado (Batch 3): F1 usa DashState em core/dashboard_api.kf. Remover num
@@ -111,8 +120,11 @@ resetOnboardingState() {
     OnboardingState.savingsChoice = ""
     OnboardingState.savingsAmount = ""
     OnboardingState.submitting = false
-    OnboardingState.fixedChips = "Aluguel,Contas,Transporte"
-    OnboardingState.variableChips = "Alimentação,Delivery"
+    OnboardingState.sentProfile = ""
+    OnboardingState.sentChips = ""
+    OnboardingState.sentSavings = false
+    OnboardingState.fixedChips = ""
+    OnboardingState.variableChips = ""
 }
 
 resetSession() {

@@ -6,6 +6,9 @@ import core.app_state
 import core.auth_api
 import core.dashboard_api
 import core.envelopes_api
+import core.chat_api
+import core.notifications_api
+import core.settings_api
 import components.brand_header
 import components.nav_bar
 import components.background_waves
@@ -51,6 +54,7 @@ import screens.settings_screen
 // null antes da primeira escrita (contrato de campos anuláveis).
 class NavState {
     static View? mounted
+    static Window? window
     // me() já disparado para preencher SessionState ao entrar no shell.
     static Bool profileRequested = false
 }
@@ -89,6 +93,7 @@ Style entryFrameFlushCss() {
 
 // Re-renderiza: remove o root anterior e monta o layout da viewport ativa.
 mountScreen(Window w) {
+    NavState.window = w
     View? old = NavState.mounted
     if (old != null) {
         old.remove()
@@ -99,6 +104,7 @@ mountScreen(Window w) {
 }
 
 invalidateDashboard() {
+    AppState.dataRevision = AppState.dataRevision + 1
     DashState.loaded = false
     DashState.fresh = false
 }
@@ -108,15 +114,46 @@ invalidateFinancialCaches() {
     invalidateDashboard()
 }
 
+// Limpa todos os caches e estados em memória ao sair ou trocar de conta.
+clearAllAccountState() {
+    resetSettings()
+    resetChatUi()
+    resetDashboardState()
+    resetEnvelopes()
+    resetNotifications()
+    clearResultState()
+    NavState.profileRequested = false
+}
+
+// Único ponto de tratamento de 401: encerra e leva ao login só quando o 401
+// pertence à conta ainda ativa na tela. Resposta atrasada depois de "Sair" ou
+// já com outra conta logada é ignorada.
+expireSessionIfCurrent(String reqToken) {
+    if (reqToken == "" || SessionState.token != reqToken) {
+        return
+    }
+    resetSession()
+    clearAllAccountState()
+    AppState.formError = msgSessionExpired()
+    Window? w = NavState.window
+    if (w != null) {
+        navigateTo(w, "login")
+    }
+}
+
 // Troca a tela ativa e re-renderiza.
 navigateTo(Window w, String screen) {
     AppState.loadError = ""
     AppState.loading = false
-    if (screen == "envelopes" || screen == "welcome" || screen == "login") {
-        resetEnvelopes()
-    }
-    if (screen == "dashboard" || screen == "welcome" || screen == "login") {
-        invalidateDashboard()
+    if ((screen == "welcome" || screen == "login") && SessionState.token == "") {
+        clearAllAccountState()
+    } else {
+        if (screen == "envelopes" || screen == "welcome" || screen == "login") {
+            resetEnvelopes()
+        }
+        if (screen == "dashboard" || screen == "welcome" || screen == "login") {
+            invalidateDashboard()
+        }
     }
     AppState.currentScreen = screen
     mountScreen(w)
@@ -227,14 +264,15 @@ View buildShellContent(Window w) {
 // Ao entrar no shell, me() preenche nome/e-mail da sessão (uma vez). Sessão
 // inválida (401: apiErrorMessage já chamou resetSession) volta ao login.
 loadProfile(Window w) {
+    val token = SessionState.token
     try {
         me()
-        mountScreen(w)
-    } catch (String e) {
-        if (SessionState.token == "") {
-            AppState.formError = e
-            navigateTo(w, "login")
+        if (SessionState.token == token) {
+            mountScreen(w)
         }
+    } catch (String e) {
+        // 401 já é tratado em api_client.kf (expireSessionIfCurrent); erro de rede
+        // na leitura silenciosa do perfil mantém a tela atual.
     }
 }
 

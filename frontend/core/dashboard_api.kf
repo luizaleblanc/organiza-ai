@@ -51,6 +51,8 @@ class DashState {
     static String selectedMonth = ""
     static String raw = ""
     static String yearRaw = ""
+    // Token dono de raw/yearRaw: outra conta nunca vê os valores da anterior.
+    static String loadedFor = ""
     static Bool loaded = false
     static Bool fresh = false
     static Int selectedSlice = -1
@@ -63,6 +65,23 @@ class DashState {
     // Impede que o clique em uma legenda seja interpretado como clique na área
     // vazia do cartão quando o evento propaga para o contêiner.
     static Bool keepSliceSelection = false
+}
+
+resetDashboardState() {
+    DashState.period = "month"
+    DashState.selectedMonth = ""
+    DashState.raw = ""
+    DashState.yearRaw = ""
+    DashState.loadedFor = ""
+    DashState.loaded = false
+    DashState.fresh = false
+    DashState.selectedSlice = -1
+    DashState.chartPreferencesOpen = false
+    DashState.chartType = "vertical"
+    DashState.showBudgetChart = true
+    DashState.showCategoryChart = true
+    DashState.showSummaryCard = true
+    DashState.keepSliceSelection = false
 }
 
 String dashboardPath(String period) {

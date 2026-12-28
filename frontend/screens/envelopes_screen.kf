@@ -10,6 +10,7 @@ import core.envelopes_api
 import components.topbar
 import components.form_widgets
 import components.icons
+import components.nav_bar
 
 // =============================================================================
 // Tela 11 Caixinhas (Batch 3, F3; spec b3 S11)
@@ -114,7 +115,13 @@ View envBar(Int pct, String tone, String id) {
 }
 
 View envelopeCard(Window w, EnvelopeItem e) {
-    val tone = envelopeStatusTone(e.status())
+    // Caixinha sem limite (criada por um gasto avulso): o backend a marca como
+    // ESTOURADA com qualquer gasto. Não há limite para estourar: tom neutro.
+    val hasLimit = e.limitAmount() > 0.0
+    var tone = "success"
+    if (hasLimit) {
+        tone = envelopeStatusTone(e.status())
+    }
     var name = Label(envelopeLabel(e.categoryName()))
     name.setId("env-name-" + e.id())
     if (AppState.isDesktop) {
@@ -123,8 +130,13 @@ View envelopeCard(Window w, EnvelopeItem e) {
         name.setStyle(envNameMobileCss())
     }
     var badge = Label(envelopeStatusLabel(e.status()))
+    if (hasLimit) {
+        badge.setStyle(envBadgeCss(tone))
+    } else {
+        badge = Label("Sem limite")
+        badge.setStyle(envBadgeNeutralCss())
+    }
     badge.setId("env-badge-" + e.id())
-    badge.setStyle(envBadgeCss(tone))
     var head = Row(listOf(name, badge))
     if (AppState.isDesktop) {
         head.setStyle(envHeadCss())
@@ -138,6 +150,9 @@ View envelopeCard(Window w, EnvelopeItem e) {
         value.setStyle(envValueMobileCss(tone))
     }
     var legend = Label(String.valueOf(e.percent()) + "% · " + brl(e.spentThisMonth()) + "/" + brl(e.limitAmount()))
+    if (!hasLimit) {
+        legend = Label("Gasto do mês. Toque em Editar para definir um limite.")
+    }
     legend.setId("env-legend-" + e.id())
     if (AppState.isDesktop) {
         legend.setStyle(envLegendCss())
@@ -259,26 +274,28 @@ removeEnvelope(Window w, String id) {
     if (EnvState.busy) {
         return
     }
+    val token = SessionState.token
     EnvState.busy = true
-    var err = ""
     try {
         deleteEnvelope(id)
-        EnvState.formError = ""
+        if (SessionState.token == token) {
+            EnvState.formError = ""
+        }
     } catch (String e) {
-        err = e
-        EnvState.formError = e
+        if (SessionState.token == token) {
+            EnvState.formError = e
+        }
+    }
+    if (SessionState.token != token) {
+        return
     }
     EnvState.confirmDelete = ""
-    if (redirectIfEnvSessionExpired(w, err)) {
-        EnvState.busy = false
+    loadEnvelopes()
+    if (SessionState.token != token) {
         return
     }
-    loadEnvelopes()
     invalidateDashboard()
     EnvState.busy = false
-    if (redirectIfEnvSessionExpired(w, EnvState.loadError)) {
-        return
-    }
     mountScreen(w)
 }
 
@@ -311,25 +328,30 @@ submitEnvelopeEdit(Window w, Input nameField, Input limit) {
         mountScreen(w)
         return
     }
+    val token = SessionState.token
     EnvState.busy = true
-    var err = ""
     try {
         updateEnvelope(EnvState.editingId, newName, amount)
-        EnvState.editingId = ""
-        EnvState.editingName = ""
-        EnvState.editingNameDraft = ""
-        EnvState.editingLimit = ""
-        EnvState.formError = ""
-        loadEnvelopes()
-        invalidateDashboard()
+        if (SessionState.token == token) {
+            EnvState.editingId = ""
+            EnvState.editingName = ""
+            EnvState.editingNameDraft = ""
+            EnvState.editingLimit = ""
+            EnvState.formError = ""
+            loadEnvelopes()
+        }
+        if (SessionState.token == token) {
+            invalidateDashboard()
+        }
     } catch (String e) {
-        err = e
-        EnvState.formError = e
+        if (SessionState.token == token) {
+            EnvState.formError = e
+        }
     }
-    EnvState.busy = false
-    if (redirectIfEnvSessionExpired(w, err)) {
+    if (SessionState.token != token) {
         return
     }
+    EnvState.busy = false
     mountScreen(w)
 }
 
@@ -369,25 +391,27 @@ submitNewEnvelope(Window w, Input name, Input limit, List<String> availableBucke
         mountScreen(w)
         return
     }
+    val token = SessionState.token
     EnvState.busy = true
-    var err = ""
     try {
         createEnvelope(EnvState.newName.trim(), amount, EnvState.newBucket)
-        EnvState.showNew = false
-        resetNewEnvelopeForm()
-        loadEnvelopes()
-        invalidateDashboard()
+        if (SessionState.token == token) {
+            EnvState.showNew = false
+            resetNewEnvelopeForm()
+            loadEnvelopes()
+        }
+        if (SessionState.token == token) {
+            invalidateDashboard()
+        }
     } catch (String e) {
-        err = e
-        EnvState.formError = e
+        if (SessionState.token == token) {
+            EnvState.formError = e
+        }
+    }
+    if (SessionState.token != token) {
+        return
     }
     EnvState.busy = false
-    if (redirectIfEnvSessionExpired(w, err)) {
-        return
-    }
-    if (redirectIfEnvSessionExpired(w, EnvState.loadError)) {
-        return
-    }
     mountScreen(w)
 }
 
@@ -608,13 +632,11 @@ View envelopesScreen(Window w) {
 
     if (!EnvState.loaded || (EnvState.loadError == "" && EnvState.loadedFor != SessionState.token)) {
         if (!EnvState.loading) {
+            val token = SessionState.token
             EnvState.loading = true
             spawn {
                 loadEnvelopes()
-                if (redirectIfEnvSessionExpired(w, EnvState.loadError)) {
-                    return
-                }
-                if (AppState.currentScreen == "envelopes") {
+                if (SessionState.token == token && AppState.currentScreen == "envelopes") {
                     mountScreen(w)
                 }
             }
@@ -641,6 +663,7 @@ View envelopesScreen(Window w) {
             empty.setStyle(captionCss())
             items.add(empty)
         }
+        items.add(tabShortcuts(w, listOf("chat", "dashboard")))
         for (var g in groups) {
             items.add(envelopeGroup(w, g, list))
         }
@@ -672,6 +695,7 @@ Style envHeadMobileCss()     = Style("display: flex; flex-direction: row; flex-w
 Style envGroupTitleCss()     = themed(Style("color: #6B7280; font-size: 1rem; font-weight: 700; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 1rem; font-weight: 700; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envGroupTitleMobileCss() = themed(Style("color: #6B7280; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envBadgeSuccessCss()   = themed(Style("display: inline-flex; align-items: center; height: 26; padding: 0 10px; box-sizing: border-box; color: #1A1D2E; background: rgba(16,185,129,.12); border: 1px solid #10B981; border-radius: 999; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("display: inline-flex; align-items: center; height: 26; padding: 0 10px; box-sizing: border-box; color: #00E5A0; background: rgba(0,229,160,.12); border: 1px solid #00E5A0; border-radius: 999; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style envBadgeNeutralCss()   = themed(Style("display: inline-flex; align-items: center; height: 26; padding: 0 10px; box-sizing: border-box; color: #6B7280; background: transparent; border: 1px solid #E5E7EB; border-radius: 999; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("display: inline-flex; align-items: center; height: 26; padding: 0 10px; box-sizing: border-box; color: #7B8EAD; background: transparent; border: 1px solid rgba(255,255,255,.1); border-radius: 999; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envBadgeWarningCss()   = themed(Style("display: inline-flex; align-items: center; height: 26; padding: 0 10px; box-sizing: border-box; color: #1A1D2E; background: rgba(245,158,11,.12); border: 1px solid #F59E0B; border-radius: 999; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("display: inline-flex; align-items: center; height: 26; padding: 0 10px; box-sizing: border-box; color: #FFB800; background: rgba(255,184,0,.12); border: 1px solid #FFB800; border-radius: 999; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envBadgeDangerCss()    = themed(Style("display: inline-flex; align-items: center; height: 26; padding: 0 10px; box-sizing: border-box; color: #E63946; background: rgba(230,57,70,.08); border: 1px solid #E63946; border-radius: 999; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("display: inline-flex; align-items: center; height: 26; padding: 0 10px; box-sizing: border-box; color: #FF4A6E; background: rgba(255,74,110,.12); border: 1px solid #FF4A6E; border-radius: 999; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envValueAccentCss()    = themed(Style("color: #2563EB; font-size: 1.75rem; font-weight: 700; line-height: 1.1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #00D4FF; font-size: 1.75rem; font-weight: 700; line-height: 1.1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
@@ -688,11 +712,11 @@ Style envFillRestCss()       = Style("height: 10; background: transparent; paddi
 Style envFillAccentCss()     = themed(Style("height: 10; border-radius: 5; background: #2563EB; min-width: 0"), Style("height: 10; border-radius: 5; background: #00D4FF; min-width: 0"))
 Style envFillWarningCss()    = themed(Style("height: 10; border-radius: 5; background: #F59E0B; min-width: 0"), Style("height: 10; border-radius: 5; background: #FFB800; min-width: 0"))
 Style envFillDangerCss()     = themed(Style("height: 10; border-radius: 5; background: #E63946; min-width: 0"), Style("height: 10; border-radius: 5; background: #FF4A6E; min-width: 0"))
-Style envLegendCss()         = themed(Style("color: #6B7280; font-size: 0.875rem; font-weight: 500; line-height: 1.4em; margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.875rem; font-weight: 500; line-height: 1.4em; margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style envLegendCss()         = themed(Style("color: #6B7280; font-size: 0.875rem; font-weight: 500; line-height: 1.4em; margin: 0; flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.875rem; font-weight: 500; line-height: 1.4em; margin: 0; flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envLegendMobileCss()   = themed(Style("color: #6B7280; font-size: 0.75rem; line-height: 1.4em; margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.75rem; line-height: 1.4em; margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style envFootRowCss()        = Style("display: flex; flex-direction: row; flex-wrap: nowrap; justify-content: space-between; align-items: center; gap: 8; width: 100%; min-width: 0")
+Style envFootRowCss()        = Style("display: flex; flex-direction: row; flex-wrap: nowrap; justify-content: space-between; align-items: center; gap: 12; width: 100%; min-width: 0")
 Style envFootMobileCss()     = Style("display: flex; flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; align-items: stretch; gap: 10; width: 100%; min-width: 0")
-Style envActionsCss()        = Style("display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12; min-width: 0")
+Style envActionsCss()        = Style("display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 10; flex-shrink: 0")
 Style envActionsMobileCss()  = Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8; width: 100%; min-width: 0")
 Style envEditCss()           = themed(Style("outline: none; background: rgba(37,99,235,.1); color: #2563EB; border: 1px solid rgba(37,99,235,.7); border-radius: 8; padding: 8px 14px; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: rgba(0,212,255,.1); color: #00D4FF; border: 1px solid rgba(0,212,255,.7); border-radius: 8; padding: 8px 14px; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envEditMobileCss()     = themed(Style("outline: none; background: rgba(37,99,235,.1); color: #2563EB; border: 1px solid rgba(37,99,235,.7); border-radius: 8; padding: 8px 14px; min-height: 44; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex: 1 1 104px; min-width: 104; box-sizing: border-box; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: rgba(0,212,255,.1); color: #00D4FF; border: 1px solid rgba(0,212,255,.7); border-radius: 8; padding: 8px 14px; min-height: 44; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex: 1 1 104px; min-width: 104; box-sizing: border-box; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))

@@ -113,8 +113,10 @@ submitSignup(Window w, Input firstField, Input lastField, Input ageField, Input 
     SignupForm.busy = true
     mountScreen(w)
     try {
+        clearAllAccountState()
         register(SignupForm.firstName, SignupForm.lastName, ageVal, SignupForm.email, SignupForm.password)
         clearSignupForm()
+        resetOnboardingState()
         navigateTo(w, "onb_salary")
     } catch (String e) {
         SessionState.token = ""
