@@ -457,7 +457,7 @@ Bool digestDueToday(PreferencesInput prefs) {
 String digestText(UserEntity user) {
     var monthStart = monthStartIso()
     var pulse = calculateDailyPulse(user.id, daysRemainingInMonth(), monthStart)
-    var spent = sumAmountCents(findTransactionsByUserIdAndCreatedAtAfter(user.id, monthStart))
+    var spent = toCents(pulse.totalSpent)
     var alerts = envelopesOverview(user).filter((e: EnvelopeOverview) -> e.status != "EM_DIA")
     var text = "Olá, " + user.name + "!\n\nSeu resumo de hoje no Organiza AI:\n" +
         "- Pode gastar por dia até o fim do mês: " + formatBrl(toCents(pulse.pulse)) + " (" + pulse.daysRemaining + " dias restantes)\n" +

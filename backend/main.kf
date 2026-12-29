@@ -370,6 +370,15 @@ main() {
                 incomeType = IncomeType.VARIABLE
             }
             var savesMonthly = parseSavesMonthlyFlag(body())
+            // Opcional: quanto ja saiu neste mes antes de usar o app. Ausente = nao muda o que esta gravado.
+            var informsSpent = body().contains("\"alreadySpent\"")
+            var alreadySpent = 0.0
+            if (informsSpent) {
+                alreadySpent = extractJsonDoubleField(body(), "alreadySpent")
+                if (alreadySpent < 0.0 || alreadySpent > 1000000.0) {
+                    return status(400, json.encode(ApiError("O valor já gasto deve ficar entre R$ 0 e R$ 1.000.000.")))
+                }
+            }
 
             var suggested = suggestBudgetModel(req.salary, incomeType, req.hasDebt, savesMonthly)
 
@@ -389,6 +398,10 @@ main() {
                 user.debtCents = toCents(debtAmountOf(req))
             }
             user.budgetModel = suggested
+            if (informsSpent) {
+                user.priorSpentCents = toCents(alreadySpent)
+                user.priorSpentAt = nowIso()
+            }
             updateUser(user)
             saveOnboardingControlForUser(user)
 

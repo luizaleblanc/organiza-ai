@@ -78,6 +78,9 @@ class UserEntity {
     String lastName
     Int age
     Bool savesMonthly
+    // Onboarding: quanto a pessoa disse que ja gastou no mes e quando disse ("" = nao informou).
+    Long priorSpentCents
+    String priorSpentAt
 
     public constructor(String id, String email, String passwordHash, Role role,
             Long salaryCents, Bool hasSalary, Tier tier, Bool hasVariableIncome,
@@ -103,6 +106,8 @@ class UserEntity {
         this.lastName = lastName
         this.age = age
         this.savesMonthly = false
+        this.priorSpentCents = 0
+        this.priorSpentAt = ""
     }
 }
 

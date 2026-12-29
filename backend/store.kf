@@ -39,6 +39,8 @@ entity UserRow {
     lastName: String
     age: Int
     savesMonthly: Bool
+    priorSpentCents: Long
+    priorSpentAt: String
 }
 
 entity TransactionRow {
@@ -368,6 +370,8 @@ void migrateUserProfileColumns(String conn) {
     addUserColumn(conn, "lastName", "ALTER TABLE \"userrow\" ADD COLUMN \"lastName\" VARCHAR(255) DEFAULT '' NOT NULL")
     addUserColumn(conn, "age", "ALTER TABLE \"userrow\" ADD COLUMN \"age\" INT DEFAULT 0 NOT NULL")
     addUserColumn(conn, "savesMonthly", "ALTER TABLE \"userrow\" ADD COLUMN \"savesMonthly\" BOOLEAN DEFAULT FALSE NOT NULL")
+    addUserColumn(conn, "priorSpentCents", "ALTER TABLE \"userrow\" ADD COLUMN \"priorSpentCents\" BIGINT DEFAULT 0 NOT NULL")
+    addUserColumn(conn, "priorSpentAt", "ALTER TABLE \"userrow\" ADD COLUMN \"priorSpentAt\" VARCHAR(255) DEFAULT '' NOT NULL")
 }
 
 // B4: mesma regra do migrateUserNameColumn para enveloperow.bucket (DDL fixa, DEFAULT '', nada apagado).
@@ -824,6 +828,8 @@ UserEntity userFromRow(UserRow row) {
         incomeTypeFromText(row.incomeType()), row.hasDebt(), row.debtCents(), row.name(),
         row.firstName(), row.lastName(), row.age())
     user.savesMonthly = row.savesMonthly()
+    user.priorSpentCents = row.priorSpentCents()
+    user.priorSpentAt = row.priorSpentAt()
     // Modelo aposentado no banco: recalcula pela tabela dos 5 modelos oficiais (o proximo save grava o novo).
     if (isRetiredBudgetModel(row.budgetModel())) {
         user.budgetModel = suggestBudgetModel(userSalary(user), user.incomeType, user.hasDebt, user.savesMonthly)
@@ -835,7 +841,8 @@ UserRow userToRow(Long id, UserEntity user) {
     return UserRow(id, user.email, user.passwordHash, user.role.name(), user.salaryCents, user.hasSalary,
         user.tier.name(), user.hasVariableIncome, user.emergencyGoalCents, user.hasEmergencyGoal,
         user.budgetModel.name(), user.incomeType.name(), user.hasDebt, user.debtCents, user.name,
-        user.firstName, user.lastName, user.age, user.savesMonthly)
+        user.firstName, user.lastName, user.age, user.savesMonthly,
+        user.priorSpentCents, user.priorSpentAt)
 }
 
 // Id fora do formato do banco (ex.: "usr_1" de um token antigo) = usuario inexistente.
@@ -1952,7 +1959,9 @@ void deleteUserFinancialDataOn(String conn, String userId) {
             userRow.firstName(),
             userRow.lastName(),
             userRow.age(),
-            false
+            false,
+            zeroLong,
+            ""
         ))
     }
 }

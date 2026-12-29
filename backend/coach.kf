@@ -260,12 +260,28 @@ GetDailyPulseOutput pulseOutput(Double pulse, Int daysRemaining, Double totalSpe
     return GetDailyPulseOutput(pulse, daysRemaining, totalSpent, salary, message, centsToReais(ec), formatBrl(pc), formatBrl(ec))
 }
 
+// Parte do gasto informado no onboarding que ainda nao aparece nas transacoes do mes. O que foi lancado com data
+// anterior ao aviso (ex.: fatura enviada depois) ja estava no valor informado: abate, para nao contar duas vezes.
+// Vale so no mes em que a pessoa informou.
+Long unrecordedPriorSpentCents(UserEntity user, List<TransactionEntity> monthTransactions, String fromIso) {
+    var zero: Long = 0
+    if (user.priorSpentCents <= 0 || fromIso != monthStartIso() || user.priorSpentAt.compareTo(fromIso) < 0) {
+        return zero
+    }
+    var before = sumAmountCents(monthTransactions.filter((t: TransactionEntity) -> t.createdAt != null && t.createdAt.compareTo(user.priorSpentAt) < 0))
+    if (before >= user.priorSpentCents) {
+        return zero
+    }
+    return user.priorSpentCents - before
+}
+
 GetDailyPulseOutput calculateDailyPulse(String userId, Int daysRemaining, String fromIso) {
     var user = findUserById(userId)
     if (user != null) {
         var salary = userSalary(user)
 
-        var totalSpent = centsToReais(sumAmountByUserIdAndCreatedAtAfter(userId, fromIso))
+        var monthTransactions = findTransactionsByUserIdAndCreatedAtAfter(userId, fromIso)
+        var totalSpent = centsToReais(sumAmountCents(monthTransactions) + unrecordedPriorSpentCents(user, monthTransactions, fromIso))
 
         var remaining = salary - totalSpent
         if (remaining <= 0.0) {
@@ -302,7 +318,7 @@ GetBalanceOutput calculateBalance(String userId, String fromIso) {
         }
 
         // O legado devolve null nos dois campos fora dos modelos com buckets; aqui vao o gasto do mes e o que sobra do salario.
-        var monthSpent = centsToReais(sumAmountCents(monthTransactions))
+        var monthSpent = centsToReais(sumAmountCents(monthTransactions) + unrecordedPriorSpentCents(user, monthTransactions, fromIso))
         return GetBalanceOutput(model.name(), resultBuckets, monthSpent, salary - monthSpent)
     }
     throw "Usuário não encontrado."
@@ -1551,6 +1567,12 @@ String? boxAnswerReply(String userId, String message) {
     }
     var box = resolveExpenseEnvelope(userId, null, name, category)
     if (!attachExpenseToBox(userId, expense.description, box.envelope().id)) {
+        // Dois cliques ao mesmo tempo: o outro ja guardou o gasto, e a caixinha criada agora ficaria vazia e repetida.
+        // So apaga se nenhum gasto aponta para ela: created() tambem vem true quando a caixinha era a do outro clique.
+        var boxId = box.envelope().id
+        if (box.created() && findTransactionsByUserIdAndCreatedAtAfter(userId, "2000-01-01").filter((t: TransactionEntity) -> t.envelopeId == boxId).isEmpty()) {
+            deleteEnvelope(userId, boxId)
+        }
         return null
     }
     var boxName = envelopeDisplayName(box.envelope())

@@ -187,7 +187,7 @@ record CategoryTotal(String category, Double total, Int count, Double percentage
 record ReserveSummary(Double accumulated, Double goal, Bool hasGoal, Int percent)
 record DashboardResponse(String period, String from, Double totalSpent, String currency, Double salary,
     Double pulse, Double economicPulse, Int daysRemaining, String budgetModel, List<BucketBalanceDTO> buckets, ReserveSummary reserve,
-    List<CategoryTotal> categories, List<TransactionOutput> recentTransactions)
+    List<CategoryTotal> categories, List<TransactionOutput> recentTransactions, Double priorSpent)
 
 // ?period= da Tela 9 (Semana/Mes/Ano); ausente = mes. null = periodo invalido (400).
 String? periodUnit(String? period) {
@@ -267,9 +267,14 @@ DashboardResponse dashboardOfMonth(UserEntity user, String period, String unit, 
     }
     var pulse = calculateDailyPulse(user.id, daysRemainingInMonth(), monthStart)
     var balance = calculateBalance(user.id, monthStart)
+    // Gasto informado no onboarding que ainda nao virou lancamento: so na visao do mes atual.
+    var prior: Long = 0
+    if (unit == "month") {
+        prior = unrecordedPriorSpentCents(user, transactions, from)
+    }
     return DashboardResponse(period, from, centsToReais(sumAmountCents(transactions)), "BRL", userSalary(user),
         pulse.pulse, pulse.economicPulse, pulse.daysRemaining, user.budgetModel.name(), balance.buckets, reserveOf(user),
-        categoryTotals(transactions), recent)
+        categoryTotals(transactions), recent, centsToReais(prior))
 }
 
 DashboardResponse dashboardOf(UserEntity user, String period, String unit) {
