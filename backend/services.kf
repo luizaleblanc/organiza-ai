@@ -1436,19 +1436,41 @@ void resetUserFinancialData(String userId) {
 
 record InitialSavingsResult(VariableIncomeOutput income, EnvelopeOutput envelope)
 
+String INITIAL_SAVINGS_SOURCE() = "Reserva acumulada inicial"
+
+// `amount` = total guardado hoje. Refazer o onboarding troca o valor inicial anterior em vez de somar outro.
 InitialSavingsResult insertInitialSavingsTx(String tx, UserEntity user, Double amount) {
-    var amountCents = toCents(amount)
-    var normalizedAmount = centsToReais(amountCents)
+    var uid = user.id.toLong()
     var reserveBucket = planReserveBucket(user.budgetModel)
     var now = nowIso()
     var savedIncomes: List<VariableIncomeEntity> = listOf()
     var savedEnvelopes: List<EnvelopeEntity> = listOf()
     transaction {
-        var inc = saveVariableIncomeEntityOn(tx, VariableIncomeEntity("", user.id, normalizedAmount, "Reserva acumulada inicial", VariableIncomeDestination.EMERGENCY_FUND, now))
+        var previousCents: Long = 0
+        var amountCents = toCents(amount)
+        var rows = orm.where<VariableIncomeRow>(tx, "userId", uid)
+        for (var r in rows) {
+            if (r.source() == INITIAL_SAVINGS_SOURCE()) {
+                previousCents = previousCents + r.amountCents()
+                orm.delete<VariableIncomeRow>(tx, r.id())
+            } else if (r.destination() == VariableIncomeDestination.EMERGENCY_FUND.name()) {
+                // Reserva guardada depois pelo app ja faz parte do total informado.
+                amountCents = amountCents - r.amountCents()
+            }
+        }
+        if (amountCents < 0) {
+            amountCents = 0
+        }
+        var normalizedAmount = centsToReais(amountCents)
+        var inc = saveVariableIncomeEntityOn(tx, VariableIncomeEntity("", user.id, normalizedAmount, INITIAL_SAVINGS_SOURCE(), VariableIncomeDestination.EMERGENCY_FUND, now))
         savedIncomes.add(inc)
         var existing = findEnvelopeByNameOn(tx, user.id, "Reserva acumulada")
         if (existing != null) {
-            var newLimit = centsToReais(toCents(existing.limitAmount) + amountCents)
+            var limitCents = toCents(existing.limitAmount) + amountCents - previousCents
+            if (limitCents < 0) {
+                limitCents = 0
+            }
+            var newLimit = centsToReais(limitCents)
             var bucket = existing.bucket
             if (bucket == null || bucket == "") {
                 bucket = textOrNull(reserveBucket)

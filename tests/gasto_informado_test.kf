@@ -69,5 +69,32 @@ test "G: limites do gasto informado" {
     exigir(chamar("POST", "/api/users/me/reset-onboarding", token, "{}"), 200, "limpar tudo")
     conferir("G14 limpar tudo apaga o informado", "0", "" + centavos(pulso(token).totalSpent()))
     fechar(antes)
+}
+
+record Reserva(Double accumulated)
+record InicioReserva(Reserva reserve)
+record Pote(String categoryName, Double limitAmount)
+
+String reserva(String token) {
+    var r = json.decode<InicioReserva>(exigir(chamar("GET", "/api/dashboard?period=month", token, ""), 200, "reserva"))
+    var saida = "" + centavos(r.reserve().accumulated())
+    for (var p in json.decode<List<Pote>>(exigir(chamar("GET", "/api/envelopes", token, ""), 200, "caixinhas"))) {
+        saida += "|" + p.categoryName() + "=" + centavos(p.limitAmount())
+    }
+    return saida
+}
+
+test "G: refazer o onboarding troca a poupança e mantém os gastos" {
+    var antes = Placar.falhou
+    var token = novaConta("refazer")
+    exigir(chamar("POST", "/api/users/me/initial-savings", token, "{\"amount\":1300}"), 200, "poupança")
+    conferir("G15 poupança inicial", "130000|Reserva acumulada=130000", reserva(token))
+    conversar(token, "gastei 50 no mercado", "")
+    var gastosAntes = transacoes(token).size
+    exigir(onboarding(token, ",\"alreadySpent\":400"), 200, "refazer")
+    exigir(chamar("POST", "/api/users/me/initial-savings", token, "{\"amount\":1500}"), 200, "poupança de novo")
+    conferirContem("G16 troca em vez de somar", "150000|Reserva acumulada=150000", reserva(token))
+    conferir("G17 gastos mantidos", "" + gastosAntes, "" + transacoes(token).size)
+    fechar(antes)
     resumoFinal()
 }
