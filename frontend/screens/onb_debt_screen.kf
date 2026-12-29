@@ -35,10 +35,10 @@ debtNext(Window w) {
 View onbDebtScreen(Window w) {
     var choice = OnboardingState.debtChoice
 
-    var title = onbTitle("Você tem dívidas em atraso?", "debt-title")
-    var subtitle = onbSubtitle("Isso ajuda a escolher o melhor modelo para você", "debt-subtitle")
+    var title = onbTitle("Alguma dívida ou pendência do cartão vai ficar para o próximo mês?", "debt-title")
+    var subtitle = onbSubtitle("Ela não entra nos gastos deste mês e ajuda a escolher o melhor modelo para você.", "debt-subtitle")
 
-    var yes = radioChoiceCard("Sim, tenho dívidas", "choice-debt-yes", choice == "YES", () -> chooseDebt(w, "YES"))
+    var yes = radioChoiceCard("Sim, vai ficar para o próximo mês", "choice-debt-yes", choice == "YES", () -> chooseDebt(w, "YES"))
     var no = radioChoiceCard("Não, estou em dia", "choice-debt-no", choice == "NO", () -> chooseDebt(w, "NO"))
     var cards = Column(listOf(yes, no))
     cards.setStyle(choiceListCss())

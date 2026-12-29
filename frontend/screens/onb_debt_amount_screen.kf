@@ -32,8 +32,8 @@ debtAmountNext(Window w, Input field) {
 }
 
 View onbDebtAmountScreen(Window w) {
-    var title = onbTitle("Qual o valor aproximado da sua dívida?", "debt-amount-title")
-    var subtitle = onbSubtitle("Isso ajuda a modelar o modelo de economia que mais se adequa a sua realidade", "debt-amount-subtitle")
+    var title = onbTitle("Quanto vai ficar para o próximo mês?", "debt-amount-title")
+    var subtitle = onbSubtitle("Some dívidas em atraso e o que ficou pendente no cartão.", "debt-amount-subtitle")
 
     var field = bigMoneyField(OnboardingState.debtAmount, "debt-amount")
     var amount = bigMoneyAmount(field, "debt-amount-box")

@@ -123,7 +123,7 @@ flowchart TD
 flowchart TD
     A["Quanto você ganha por mês?"] --> D[Motor de sugestão]
     B["Sua renda é fixa ou variável?"] --> D
-    C["Você tem dívidas em atraso?"] --> C2["Qual o valor da sua dívida? (se sim)"]
+    C["Alguma dívida ou pendência do cartão vai ficar para o próximo mês?"] --> C2["Quanto vai ficar para o próximo mês? (se sim)"]
     S["Você já guarda dinheiro todo mês?"] --> D
     G1["Você já gastou neste mês? Quanto?"] --> P1["Pulso diário: (salário - gasto do mês) / dias restantes"]
     C2 --> D

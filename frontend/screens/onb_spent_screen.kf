@@ -65,7 +65,7 @@ View onbSpentScreen(Window w) {
     if (choice == "YES") {
         var boxLabel = Label("Quanto você já gastou, do dia 1 até hoje?")
         boxLabel.setStyle(pjLabelCss())
-        var boxHint = Label("Some tudo: contas pagas, cartão, Pix e dinheiro. Pode ser aproximado. Se depois você enviar a fatura, não conto o mesmo gasto duas vezes.")
+        var boxHint = Label("Some tudo: contas pagas, cartão, Pix e dinheiro. Pode ser aproximado. Deixe de fora o que vai ficar para o próximo mês. Se depois você enviar a fatura, não conto o mesmo gasto duas vezes.")
         boxHint.setStyle(pjHintCss())
         var spentBox = Column(listOf(boxLabel, bigMoneyAmount(spentField, "spent-amount-value"), boxHint))
         spentBox.setId("spent-amount-box")

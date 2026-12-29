@@ -47,7 +47,7 @@ View onbIncomeScreen(Window w) {
                 try {
                     parseMoney(OnboardingState.pjIncome)
                 } catch (String e) {
-                    AppState.formError = "Digite quanto você ganha como PJ, entre R$ 1 e R$ 1.000.000."
+                    AppState.formError = "Digite quanto você ganha por mês, entre R$ 1 e R$ 1.000.000."
                     mountScreen(w)
                     return
                 }
@@ -61,7 +61,7 @@ View onbIncomeScreen(Window w) {
 
     List<View> items = listOf(dotsBlock(1), titleBlock(title, subtitle), cardsBlock)
     if (isPj) {
-        var pjLabel = Label("Quanto você ganha como PJ por mês?")
+        var pjLabel = Label("Quanto você ganha, em média, por mês?")
         pjLabel.setStyle(pjLabelCss())
         var pjHint = Label("Use a média dos últimos meses. Você pode ajustar depois em Configurações.")
         pjHint.setStyle(pjHintCss())
