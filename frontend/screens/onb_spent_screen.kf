@@ -1,0 +1,80 @@
+package screens
+
+import kof.ui
+import core.theme
+import core.app_state
+import core.format
+import core.navigation
+import components.form_widgets
+
+// =============================================================================
+// Tela "onb_spent": quanto já foi gasto no mês (sub-etapa da Etapa 3 de 5)
+// =============================================================================
+// Quem começa no meio do mês já gastou parte do salário. O valor vai no POST
+// /api/users/onboarding (`alreadySpent`) e o backend o desconta do pulso diário.
+// =============================================================================
+
+chooseSpent(Window w, String choice) {
+    OnboardingState.spentChoice = choice
+    AppState.formError = ""
+    mountScreen(w)
+}
+
+spentNext(Window w, Input field) {
+    if (OnboardingState.spentChoice == "YES") {
+        OnboardingState.spentAmount = field.text().trim()
+        try {
+            parseMoney(OnboardingState.spentAmount)
+        } catch (String e) {
+            AppState.formError = "Digite um valor entre R$ 1 e R$ 1.000.000."
+            mountScreen(w)
+            return
+        }
+    } else {
+        OnboardingState.spentAmount = ""
+    }
+    AppState.formError = ""
+    navigateTo(w, "onb_chips")
+}
+
+View onbSpentScreen(Window w) {
+    val choice = OnboardingState.spentChoice
+
+    var title = onbTitle("Você já gastou neste mês?", "spent-title")
+    var subtitle = onbSubtitle("Assim calculo quanto você ainda pode gastar por dia até o fim do mês.", "spent-subtitle")
+
+    var yes = radioChoiceCard("Sim, já gastei", "choice-spent-yes", choice == "YES", () -> chooseSpent(w, "YES"))
+    var no = radioChoiceCard("Não gastei nada ainda", "choice-spent-no", choice == "NO", () -> chooseSpent(w, "NO"))
+    var cards = Column(listOf(yes, no))
+    cards.setStyle(choiceListCss())
+    var cardsBlock = View(screenStyle())
+    cardsBlock.setStyle(blockCss())
+    cardsBlock.bind(cards)
+
+    var spentField = bigMoneyField(OnboardingState.spentAmount, "spent-amount-input")
+    spentField.on("input", () -> {
+        OnboardingState.spentAmount = spentField.text()
+    })
+
+    var next = disabledButton("Próximo", "btn-next")
+    if (choice != "") {
+        next = primaryButton("Próximo", "btn-next", false, () -> spentNext(w, spentField))
+    }
+
+    var items = listOf(dotsBlock(2), titleBlock(title, subtitle), cardsBlock)
+    if (choice == "YES") {
+        var boxLabel = Label("Quanto você já gastou, do dia 1 até hoje?")
+        boxLabel.setStyle(pjLabelCss())
+        var boxHint = Label("Some tudo: contas pagas, cartão, Pix e dinheiro. Pode ser aproximado. Deixe de fora o que vai ficar para o próximo mês. Se depois você enviar a fatura, não conto o mesmo gasto duas vezes.")
+        boxHint.setStyle(pjHintCss())
+        var spentBox = Column(listOf(boxLabel, bigMoneyAmount(spentField, "spent-amount-value"), boxHint))
+        spentBox.setId("spent-amount-box")
+        spentBox.setStyle(pjBoxCss())
+        items.add(spentBox)
+    }
+    if (AppState.formError != "") {
+        items.add(errorBlock(AppState.formError))
+    }
+    items.add(buttonBlock(next))
+    return onbBody(items, onbColumn480Css())
+}

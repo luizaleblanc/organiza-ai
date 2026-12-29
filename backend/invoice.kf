@@ -136,6 +136,7 @@ record IndexedLine(Int page, Int row, String text)
 record NubankStatement(String period, List<IndexedLine> lines)
 record ByteSpan(Int offset, Int len)
 record ParsedLineOutcome(CanonicalTransaction? tx, CanonicalTotal? total, String? warning, Bool ignoredInternal)
+record ForeignAmount(String currency, String label, String description)
 record ClassificationMatch(String category, String rule, Double confidence, String reviewStatus)
 record ReclassifyRequest(List<String> txIds, String category, String? envelopeId)
 record DocumentReclassifyResponse(String documentId, String status, ImportFlowSummary summary, ImportReview review)
@@ -1617,6 +1618,9 @@ List<IndexedLine> extractPdfIndexedLines(String cleanB64, String pdfLatin1, List
     var contentStreams: List<String> = listOf()
     var embeddedJpegs: List<ByteSpan> = listOf()
     var otherImageCount = 0
+    var inflatedTotal = 0
+    var drawOnlyStreams = 0
+    var formWithText = false
     var fallbackCmap: Map<String, String> = mapOf()
     var cmapsByObj: Map<Int, Map<String, String>> = mapOf()
     var fontCmaps: Map<String, Map<String, String>> = mapOf()
@@ -1691,6 +1695,7 @@ List<IndexedLine> extractPdfIndexedLines(String cleanB64, String pdfLatin1, List
                             var errMsg = ""
                             try {
                                 inflated = inflateRange(cleanB64, pdfLatin1, start, end - start)
+                                inflatedTotal = inflatedTotal + inflated.length()
                             } catch (String se) {
                                 errMsg = se
                             } catch (Exception e) {
@@ -1704,6 +1709,10 @@ List<IndexedLine> extractPdfIndexedLines(String cleanB64, String pdfLatin1, List
                                     throw "INVALID_FILE: bloco deflate corrompido"
                                 }
                                 throw "INVALID_FILE: PDF corrompido (" + errMsg + ")"
+                            }
+                            // O teto por fluxo nao segura muitos fluxos: a soma de todos tambem tem limite.
+                            if (inflatedTotal > invoiceMaxInflatedTotal()) {
+                                throw "INVALID_FILE: limite total de descompressao excedido (o PDF expande para mais de " + (invoiceMaxInflatedTotal() / 1000000) + " milhoes de bytes)"
                             }
                             content = inflated
                         } else if (!dict.contains("/Filter")) {
@@ -1719,6 +1728,11 @@ List<IndexedLine> extractPdfIndexedLines(String cleanB64, String pdfLatin1, List
                             parseCMapStreamIntoMode(content, fallbackCmap, false)
                         } else if (content.contains("BT")) {
                             contentStreams.add(content)
+                            if (dict.contains("/Form")) {
+                                formWithText = true
+                            }
+                        } else if (!dict.contains("/Form") && drawsXObject(content)) {
+                            drawOnlyStreams = drawOnlyStreams + 1
                         }
                     }
                 }
@@ -1770,9 +1784,38 @@ List<IndexedLine> extractPdfIndexedLines(String cleanB64, String pdfLatin1, List
         }
     }
     if (out.isEmpty() && embeddedJpegs.size == 0 && otherImageCount > 0) {
-        warnings.add("OCR_UNAVAILABLE: PDF escaneado com imagens nao-JPEG; OCR dessas paginas nao e suportado. Envie as paginas como PNG/JPEG.")
+        warnings.add("OCR_UNAVAILABLE: Não consegui ler a imagem: este PDF é escaneado num formato que o leitor de imagem não abre. Envie as páginas como PNG ou JPEG, um PDF com texto selecionável, ou me conte os gastos pelo chat.")
+    }
+    // PDF misto: pagina que so desenha uma imagem, sem texto nenhum, nao foi lida. Com texto dentro de formularios
+    // (/Form) a pagina tambem so "desenha", entao nao da para afirmar nada.
+    if (!contentStreams.isEmpty() && drawOnlyStreams > 0 && !formWithText && (embeddedJpegs.size > 0 || otherImageCount > 0)) {
+        warnings.add(IMAGE_PAGE_PREFIX() + "Não li " + drawOnlyStreams + " página(s) do PDF que são só imagem: os gastos delas não entraram. Envie essas páginas em texto selecionável ou me conte os gastos pelo chat.")
     }
     return out
+}
+
+Int invoiceMaxInflatedTotal() = 8000000
+
+String IMAGE_PAGE_PREFIX() = "IMAGE_PAGE_NOT_READ: "
+
+String FOREIGN_CURRENCY_PREFIX() = "FOREIGN_CURRENCY: "
+
+String MISSING_DATE_PREFIX() = "MISSING_DATE: "
+
+String catalogImagemNaoLida() {
+    return "Não consegui ler a imagem: este servidor não tem leitor de imagem (OCR). Envie o PDF com texto selecionável, ou me conte os gastos pelo chat."
+}
+
+// O conteudo da pagina chama um XObject ("/Im1 Do")?
+Bool drawsXObject(String content) {
+    var previous = ""
+    for (var token in content.replaceAll("\\s+", " ").split(" ")) {
+        if (token == "Do" && previous.startsWith("/")) {
+            return true
+        }
+        previous = token
+    }
+    return false
 }
 
 String decodeXmlEntities(String s) {
@@ -2093,7 +2136,8 @@ List<String> runWindowsNativeOcr(String cleanB64, Int offset, Int spanLen, Strin
             throw "EXTRACTION_TIMEOUT: o OCR excedeu " + (ocrTimeoutMs() / 1000) + " s. Tente uma imagem menor ou mais nitida."
         } else {
             // Nunca devolve 0 lancamentos em silencio: sem motor OCR utilizavel a importacao falha com erro tipado.
-            throw "OCR_UNAVAILABLE: nao ha motor de OCR disponivel neste servidor (codigo " + res.exitCode + "). Envie um PDF com texto selecionavel ou digite os gastos."
+            log.warn("OCR indisponivel, codigo " + res.exitCode)
+            throw "OCR_UNAVAILABLE: " + catalogImagemNaoLida()
         }
     } catch (String se) {
         File(b64Path).delete()
@@ -2106,7 +2150,7 @@ List<String> runWindowsNativeOcr(String cleanB64, Int offset, Int spanLen, Strin
         File(imgPath).delete()
         File(outPath).delete()
         File(psPath).delete()
-        throw "OCR_UNAVAILABLE: nao ha motor de OCR disponivel neste servidor. Envie um PDF com texto selecionavel ou digite os gastos."
+        throw "OCR_UNAVAILABLE: " + catalogImagemNaoLida()
     }
     File(b64Path).delete()
     File(imgPath).delete()
@@ -2161,18 +2205,24 @@ List<IndexedLine> extractImageIndexedLines(String cleanB64, String rawLatin1, Bo
     }
 
     var allLines: List<String> = listOf()
+    var fromText: Map<String, Int> = mapOf()
     if (isPng) {
         for (var cl in extractPngTextChunks(rawLatin1)) {
             allLines.add(cl)
+            fromText.put(cl, fromText.getOrDefault(cl, 0) + 1)
         }
     }
     var ext = ".jpg"
     if (isPng) {
         ext = ".png"
     }
+    // Repetido so entre o texto embutido e o OCR; duas compras iguais lidas na imagem ficam as duas.
     var ocrLines = runWindowsNativeOcr(cleanB64, -1, -1, ext, warnings)
     for (var ol in ocrLines) {
-        if (!allLines.contains(ol)) {
+        var already = fromText.getOrDefault(ol, 0)
+        if (already > 0) {
+            fromText.put(ol, already - 1)
+        } else {
             allLines.add(ol)
         }
     }
@@ -2524,9 +2574,22 @@ String? extractInstallmentToken(String desc) {
     return null
 }
 
+// "Página 2 de 3" e "Entradas" sao cabecalho; "Livraria Pagina Nova" e "Cinema Entradas" sao nomes de loja.
+Bool isSectionHeaderLine(String lower) {
+    if (lower.matches(".*p[áa]gina:? *[0-9]+.*")) {
+        return true
+    }
+    var body = lower.trim()
+    var lead = extractLeadingDateWithSpan(body)
+    if (lead != null) {
+        body = body.substring(lead.consumeChars()).trim()
+    }
+    return body.startsWith("entradas") || body.contains("total de entradas") || body.contains("total entradas") || body.contains("resumo de entradas")
+}
+
 Bool isIgnoredInvoiceLine(String line) {
     var lower = line.toLowerCase()
-    return lower.contains("limite de credito") || lower.contains("limite de crédito") || lower.contains("vencimento") || lower.contains("saldo anterior") || lower.contains("saldo final") || lower.contains("saldo disponível") || lower.contains("saldo disponivel") || lower.contains("saldo em conta") || lower.contains("saldo do dia") || lower.contains("saldo inicial") || lower.contains("saldo atual") || lower.contains("saldo atualizado") || lower.contains("banco neon") || lower.contains("movimentações") || lower.contains("movimentacoes") || lower.contains("data e hora") || lower.contains("extrato da conta") || lower.contains("extrato conta") || lower.contains("pagina ") || lower.contains("página ") || lower.contains("data de fechamento") || lower.contains("melhor dia") || lower.contains("resumo da fatura") || lower.contains("extrato de") || lower.contains("renda profissional") || lower.contains("entradas") || lower.contains("necessidades e despesas") || lower.contains("poupanca ou dividas") || lower.contains("poupança ou dívidas") || lower.contains("lazer e desejos")
+    return lower.contains("limite de credito") || lower.contains("limite de crédito") || lower.contains("vencimento") || lower.contains("saldo anterior") || lower.contains("saldo final") || lower.contains("saldo disponível") || lower.contains("saldo disponivel") || lower.contains("saldo em conta") || lower.contains("saldo do dia") || lower.contains("saldo inicial") || lower.contains("saldo atual") || lower.contains("saldo atualizado") || lower.contains("banco neon") || lower.contains("movimentações") || lower.contains("movimentacoes") || lower.contains("data e hora") || lower.contains("extrato da conta") || lower.contains("extrato conta") || isSectionHeaderLine(lower) || lower.contains("data de fechamento") || lower.contains("melhor dia") || lower.contains("resumo da fatura") || lower.contains("extrato de") || lower.contains("renda profissional") || lower.contains("necessidades e despesas") || lower.contains("poupanca ou dividas") || lower.contains("poupança ou dívidas") || lower.contains("lazer e desejos")
 }
 
 Bool isTotalHeaderLine(String line) {
@@ -2916,6 +2979,162 @@ List<IndexedLine> consolidateStatementCells(List<IndexedLine> rawLines) {
     return out
 }
 
+// Marcador de moeda estrangeira no token ("US$", "US$20,00", "30,00USD", "€"). "" = nenhum. O euro de um PDF em
+// WinAnsi chega como U+0080.
+String foreignMarkerOf(String token) {
+    var upper = token.toUpperCase()
+    if (upper.startsWith("-") || upper.startsWith("+")) {
+        upper = upper.substring(1)
+    }
+    for (var marker in listOf("US$", "U$S", "U$", "USD", "EUR", "\u20AC", "\u0080")) {
+        if (upper == marker) {
+            return marker
+        }
+        if (upper.startsWith(marker) && isMoneyToken(upper.substring(marker.length()))) {
+            return marker
+        }
+        if (upper.endsWith(marker) && isMoneyToken(upper.substring(0, upper.length() - marker.length()))) {
+            return marker
+        }
+    }
+    return ""
+}
+
+// Valor com centavos, com ponto ou virgula (o valor estrangeiro costuma vir como "20.00").
+Bool isMoneyToken(String token) {
+    return token.matches("[-+]?[0-9]+([.,][0-9]{3})*[.,][0-9]{2}-?")
+}
+
+// Ultimo valor da linha esta em outra moeda? null = reais. "US$ 20,00 110,00" e "US$ 20,00 R$ 110,00" terminam no
+// valor ja convertido e seguem como reais.
+ForeignAmount? foreignAmountOf(String norm) {
+    var toks = norm.split(" ")
+    var n = toks.size
+    if (n < 2) {
+        return null
+    }
+    var last = toks[n - 1]
+    var marker = foreignMarkerOf(last)
+    var value = ""
+    var cut = 0
+    if (marker != "") {
+        if (last.toUpperCase() == marker) {
+            if (!isMoneyToken(toks[n - 2])) {
+                return null
+            }
+            value = toks[n - 2]
+            cut = n - 2
+        } else {
+            value = last.toUpperCase().replace(marker, "")
+            cut = n - 1
+        }
+    } else {
+        marker = foreignMarkerOf(toks[n - 2])
+        if (marker == "" || toks[n - 2].toUpperCase().replace("-", "") != marker || !isMoneyToken(last)) {
+            return null
+        }
+        value = last
+        cut = n - 2
+    }
+    var symbol = "US$"
+    var currency = "USD"
+    if (marker == "EUR" || marker == "\u20AC" || marker == "\u0080") {
+        symbol = "\u20AC"
+        currency = "EUR"
+    }
+    var description = ""
+    var i = 0
+    while (i < cut) {
+        if (description != "") {
+            description = description + " "
+        }
+        description = description + toks[i]
+        i = i + 1
+    }
+    if (description.endsWith(":") || description.endsWith("-")) {
+        description = description.substring(0, description.length() - 1).trim()
+    }
+    return ForeignAmount(currency, symbol + " " + value, description)
+}
+
+// "Cotação USD 1 = R$ 5,50": taxa de cambio, nao e gasto.
+Bool isExchangeRateLine(String lower) {
+    var body = lower.trim()
+    var lead = extractLeadingDateWithSpan(body)
+    if (lead != null) {
+        body = body.substring(lead.consumeChars()).trim()
+    }
+    var rate = body.startsWith("cotação") || body.startsWith("cotacao") || body.startsWith("conversão") || body.startsWith("conversao") || body.startsWith("câmbio") || body.startsWith("cambio") || body.startsWith("taxa de câmbio") || body.startsWith("taxa de cambio")
+    return rate && (body.contains("usd") || body.contains("us$") || body.contains("eur") || body.contains("\u20AC") || body.contains("\u0080") || body.contains("dólar") || body.contains("dolar"))
+}
+
+// Gasto em outra moeda: entra na leitura como pendencia, sem valor em reais.
+ParsedLineOutcome foreignLineOutcome(IndexedLine line, String norm, ForeignAmount foreign, String documentId, Int txSeq, String fallbackDate) {
+    var left = foreign.description()
+    if (left == "" || isTotalHeaderLine(left) || isIgnoredInvoiceLine(left)) {
+        return ParsedLineOutcome(null, null, null, false)
+    }
+    var txDate = fallbackDate
+    var description = left
+    var lead = extractLeadingDateWithSpan(left)
+    if (lead != null) {
+        txDate = lead.normalizedDate()
+        description = left.substring(lead.consumeChars()).trim()
+    }
+    if (description == "") {
+        return ParsedLineOutcome(null, null, null, false)
+    }
+    var normalized = normalizeDescriptionText(description)
+    if (normalized == "") {
+        normalized = description
+    }
+    var label = " (" + foreign.label() + ")"
+    var zero: Long = 0
+    var tx = CanonicalTransaction(documentId + "_tx_" + txSeq, documentId, txDate, description + label, normalized + label, zero, foreign.currency(), "DEBIT", "TRANSACTION", extractInstallmentToken(description), "OTHER", "FOREIGN_CURRENCY_NEEDS_REVIEW", 0.0, CanonicalEvidence(line.page(), line.row(), clipSnippet(norm), null), "NEEDS_REVIEW")
+    return ParsedLineOutcome(tx, null, null, false)
+}
+
+// Avisos de leitura sobre o que ficou pendente (outra moeda, sem data).
+void addPendingReadWarnings(List<CanonicalTransaction> txs, List<String> warnings) {
+    var foreignCount = 0
+    var foreignList = ""
+    var undatedCount = 0
+    var undatedList = ""
+    for (var tx in txs) {
+        var name = redactExtractedText(tx.descriptionRaw(), tx.kind(), tx.categoryRule())
+        var minor = tx.amountMinor()
+        if (tx.currency() != "BRL") {
+            foreignCount = foreignCount + 1
+            if (foreignCount <= 5) {
+                if (foreignList != "") {
+                    foreignList = foreignList + ", "
+                }
+                foreignList = foreignList + name
+            }
+        } else if (isUndatedTx(tx) && minor != null && minor > 0 && tx.kind() != "PAYMENT" && tx.kind() != "INCOME" && tx.kind() != "REFUND") {
+            undatedCount = undatedCount + 1
+            if (undatedCount <= 3) {
+                if (undatedList != "") {
+                    undatedList = undatedList + ", "
+                }
+                undatedList = undatedList + name + " (" + formatBrl(minor) + ")"
+            }
+        }
+    }
+    if (foreignCount > 0) {
+        if (foreignCount > 5) {
+            foreignList = foreignList + " e outros"
+        }
+        warnings.add(FOREIGN_CURRENCY_PREFIX() + foreignCount + " lançamento(s) em moeda estrangeira não foram convertidos e não entram como reais: " + foreignList + ". Me conte pelo chat quanto saiu em reais.")
+    }
+    if (undatedCount > 0) {
+        if (undatedCount > 3) {
+            undatedList = undatedList + " e outros"
+        }
+        warnings.add(MISSING_DATE_PREFIX() + undatedCount + " lançamento(s) sem data no documento ficaram pendentes e não serão salvos: " + undatedList + ". Me conte pelo chat o dia deles.")
+    }
+}
+
 ParsedLineOutcome analyzeIndexedLine(IndexedLine line, String documentId, Int txSeq, String fallbackDate) {
     var norm = normalizeOcrText(line.text())
     if (norm == "") {
@@ -2923,6 +3142,13 @@ ParsedLineOutcome analyzeIndexedLine(IndexedLine line, String documentId, Int tx
     }
     if (isInternalTransferLine(norm)) {
         return ParsedLineOutcome(null, null, "Movimentacao interna ignorada (p" + line.page() + ", l" + line.row() + "): " + clipSnippet(norm), true)
+    }
+    if (isExchangeRateLine(norm.toLowerCase())) {
+        return ParsedLineOutcome(null, null, null, false)
+    }
+    var foreign = foreignAmountOf(norm)
+    if (foreign != null) {
+        return foreignLineOutcome(line, norm, foreign, documentId, txSeq, fallbackDate)
     }
 
     var lastSpace = norm.lastIndexOf(" ")
@@ -3098,17 +3324,31 @@ class DocumentLookupResult(
     ImportReview? review
 )
 
+// A coluna warningsText tem 4000 caracteres no H2: os avisos por linha nao lida entram por ultimo e so enquanto
+// couberem, para um documento cheio deles nao derrubar o envio.
 String encodeWarningsText(List<String> warnings) {
     var out = ""
-    for (var w in warnings) {
-        var clean = w.replace("\n", " ").trim()
-        if (clean != "") {
-            if (out == "") {
-                out = clean
-            } else {
-                out = out + "\n" + clean
+    var omitted = 0
+    for (var unreadPass = 0; unreadPass < 2; unreadPass++) {
+        for (var w in warnings) {
+            var clean = w.replace("\n", " ").trim()
+            if (clean != "" && clean.startsWith(UNREAD_LINE_PREFIX()) == (unreadPass == 1)) {
+                if (unreadPass == 1 && out.length() + clean.length() > 3700) {
+                    omitted = omitted + 1
+                } else {
+                    if (out != "") {
+                        out = out + "\n"
+                    }
+                    out = out + clean
+                }
             }
         }
+    }
+    if (omitted > 0) {
+        out = out + "\n" + UNREAD_LINE_PREFIX() + "E mais " + omitted + " linha(s) que não consegui ler."
+    }
+    if (out.length() > 3990) {
+        return out.substring(0, 3990)
     }
     return out
 }
@@ -3416,6 +3656,20 @@ Bool looksLikeAmount(String token) {
     return low.matches("[-+]?(r\\$)?[0-9a-z]*([.,][0-9a-z]{3})*[.,][0-9a-z]{2}-?") && (low.matches("[-+]?(r\\$)?[0-9].*") || low.matches(".*[0-9]-?"))
 }
 
+Bool hasDateOrSideMark(String text) {
+    var toks = text.split(" ")
+    var n = toks.size
+    if (n >= 2 && (toks[n - 1] == "D" || toks[n - 1] == "C") && looksLikeAmount(toks[n - 2])) {
+        return true
+    }
+    for (var tok in toks) {
+        if (tok.matches("[0-3][0-9]/[01][0-9](/20[0-9]{2})?")) {
+            return true
+        }
+    }
+    return false
+}
+
 // Linha com data e valor que nenhuma regra leu: vira aviso com página e linha, sem valor presumido. Total, saldo,
 // limite, cabeçalho e valor zero não entram. pendingDate/previous: data e descrição em células separadas.
 void warnUnreadLine(IndexedLine line, String pendingDate, String previous, List<String> warnings) {
@@ -3427,6 +3681,13 @@ void warnUnreadLine(IndexedLine line, String pendingDate, String previous, List<
     } else if (pendingDate != "" && looksLikeAmount(text) && parseBrlMinor(text) == null) {
         rest = previous + " " + text
         text = pendingDate + " " + rest
+    } else if (hasDateOrSideMark(text)) {
+        // Data no meio da linha ou "D"/"C" depois do valor ("Cinema Exemplo 05/11 12,50 D"). Periodo e
+        // fechamento da fatura tem data e valor, mas nao sao lancamento.
+        var head = text.toLowerCase()
+        if (!(head.contains("período") || head.contains("periodo") || head.contains("fechamento") || head.contains("mínimo") || head.contains("minimo") || head.contains("vencimento"))) {
+            rest = text
+        }
     }
     var low = rest.toLowerCase()
     // "Boleto vencimento 10/11 150,00" é lançamento; "Vencimento da fatura" não.
@@ -3534,7 +3795,8 @@ ImportReview buildImportReview(String documentId, String sha256, String sourceTy
     var needsReviewCount = 0
     for (var tx in canonicalTxs) {
         var m = tx.amountMinor()
-        if (m != null && m > 0) {
+        // Gasto em outra moeda nao tem valor em reais, mas foi lido: o documento nao e uma falha.
+        if ((m != null && m > 0) || tx.currency() != "BRL") {
             nonZeroCount = nonZeroCount + 1
         }
         if (tx.kind() == "INCOME") {
@@ -3573,9 +3835,11 @@ ImportReview buildImportReview(String documentId, String sha256, String sourceTy
             warnings.add("RECONCILIATION_FAILED: soma extraida (" + formatBrl(debitSumMinor) + ") diverge do total declarado (" + formatBrl(declared.amountMinor()) + ")")
         }
     } else if (outflowCount > 0 || inflowCount > 0) {
-        reconciled = true
+        // Sem total declarado e com pagina nao lida, a soma nao confere nada.
+        reconciled = !warnings.any((w: String) -> w.startsWith(IMAGE_PAGE_PREFIX()))
         warnings.add("TOTAL_LINE_ABSENT: total apurado pela soma dos " + canonicalTxs.size + " lancamentos (" + formatBrl(debitSumMinor) + ")")
     }
+    addPendingReadWarnings(canonicalTxs, warnings)
 
     var finalSource = sourceType
     var status = "EM_REVISAO"
@@ -4398,10 +4662,16 @@ String resolveTxIsoDate(String? rawDate, String statementPeriod) {
         }
     }
 
+    // Sem data legivel: so o mes do documento (serve para listar por mes), nunca um dia inventado.
     if (sp.matches("[0-9]{4}-[0-9]{2}")) {
-        return sp + "-15T12:00:00Z"
+        return sp
     }
     return nowIso()
+}
+
+Bool isUndatedTx(CanonicalTransaction ctx) {
+    var date = ctx.date()
+    return date == null || date.trim() == ""
 }
 
 void persistDocumentStatementPeriod(FinancialDocumentRow docRow, String period) {
@@ -4479,8 +4749,9 @@ List<InvoiceConfirmTraceItem> buildConfirmTraceItemsFromReview(ImportReview rev)
     return buildConfirmTraceItemsFromReviewFiltered(rev, listOf(), lookupStatementPeriod(rev.documentId()))
 }
 
-List<TransactionOutput> confirmInvoiceTraceItemsWithIdempotency(String userId, List<InvoiceConfirmTraceItem> traceItems, String? documentId) {
+InvoiceTraceOutcome confirmInvoiceTraceItemsWithIdempotency(String userId, List<InvoiceConfirmTraceItem> traceItems, List<InvoiceConfirmTraceItem> documentItems, String? documentId) {
     var existingDocSaved: List<TransactionOutput> = listOf()
+    var nothingRepeated: List<TransactionOutput> = listOf()
     var docReceiptKey = ""
     if (documentId != null && documentId.trim() != "") {
         var cleanDocId = documentId.trim()
@@ -4521,9 +4792,9 @@ List<TransactionOutput> confirmInvoiceTraceItemsWithIdempotency(String userId, L
                     }
                 }
                 if (!matchedOut.isEmpty()) {
-                    return matchedOut
+                    return InvoiceTraceOutcome(matchedOut, nothingRepeated, 0)
                 }
-                return alreadyConfirmed
+                return InvoiceTraceOutcome(alreadyConfirmed, nothingRepeated, 0)
             }
         }
     }
@@ -4532,11 +4803,11 @@ List<TransactionOutput> confirmInvoiceTraceItemsWithIdempotency(String userId, L
     var batchReceiptKey = "conf_batch_" + userId + "_" + batchHash
     var alreadyBatch = loadConfirmedOutputsFromReceipt(userId, batchReceiptKey)
     if (alreadyBatch != null) {
-        return alreadyBatch
+        return InvoiceTraceOutcome(alreadyBatch, nothingRepeated, 0)
     }
 
-    var saved = confirmInvoiceItemsWithTraceability(userId, traceItems)
-    saveConfirmReceipt(batchReceiptKey, batchHash, saved)
+    var outcome = confirmInvoiceItemsWithTraceability(userId, traceItems, documentItems)
+    saveConfirmReceiptQuietly(batchReceiptKey, batchHash, outcome.saved())
 
     if (documentId != null && documentId.trim() != "") {
         var cleanDocId2 = documentId.trim()
@@ -4548,121 +4819,172 @@ List<TransactionOutput> confirmInvoiceTraceItemsWithIdempotency(String userId, L
                 mergedForReceipt.add(ex)
             }
         }
-        for (var sv in saved) {
+        for (var sv in outcome.saved()) {
             if (!seenIds.contains(sv.id())) {
                 seenIds.add(sv.id())
                 mergedForReceipt.add(sv)
             }
         }
-        saveConfirmReceipt("conf_doc_" + userId + "_" + cleanDocId2, batchHash, mergedForReceipt)
-        var docRow2 = findFinancialDocumentRowByKeyRaw(cleanDocId2)
-        if (docRow2 != null) {
+        saveConfirmReceiptQuietly("conf_doc_" + userId + "_" + cleanDocId2, batchHash, mergedForReceipt)
+        markDocumentImported(cleanDocId2)
+    }
+    return outcome
+}
+
+// Os gastos ja estao gravados quando o recibo e salvo, e quem impede a repeticao e o externalRef conferido
+// dentro da transacao. Falha aqui (outra confirmacao salvou o mesmo recibo) nao pode virar erro para a pessoa.
+void saveConfirmReceiptQuietly(String receiptKey, String sha256, List<TransactionOutput> saved) {
+    try {
+        saveConfirmReceipt(receiptKey, sha256, saved)
+    } catch (String e) {
+        log.warn("recibo da confirmacao nao foi salvo")
+    } catch (Exception e) {
+        log.warn("recibo da confirmacao nao foi salvo")
+    }
+}
+
+void markDocumentImported(String documentId) {
+    try {
+        var docRow = findFinancialDocumentRowByKeyRaw(documentId)
+        if (docRow != null) {
             saveFinancialDocumentRow(
                 FinancialDocumentRow(
-                    docRow2.id,
-                    docRow2.docKey,
-                    docRow2.userId,
-                    docRow2.sha256,
-                    docRow2.filename,
-                    docRow2.sourceType,
-                    docRow2.statementPeriod,
-                    docRow2.currency,
+                    docRow.id,
+                    docRow.docKey,
+                    docRow.userId,
+                    docRow.sha256,
+                    docRow.filename,
+                    docRow.sourceType,
+                    docRow.statementPeriod,
+                    docRow.currency,
                     "IMPORTADO",
-                    docRow2.reconciled,
-                    docRow2.extractedCount,
-                    docRow2.declaredTotalMinor,
-                    docRow2.hasDeclaredTotal,
-                    docRow2.warningsText,
-                    docRow2.createdAt
+                    docRow.reconciled,
+                    docRow.extractedCount,
+                    docRow.declaredTotalMinor,
+                    docRow.hasDeclaredTotal,
+                    docRow.warningsText,
+                    docRow.createdAt
                 )
             )
         }
+    } catch (String e) {
+        log.warn("status do documento nao foi atualizado")
+    } catch (Exception e) {
+        log.warn("status do documento nao foi atualizado")
     }
-    return saved
+}
+
+String purchaseDescriptionKey(String description) {
+    return normalizeDescriptionText(description).trim().toLowerCase()
 }
 
 List<TransactionOutput> confirmInvoiceItemsWithIdempotency(String userId, List<InvoiceConfirmItem> items, String? documentId) {
-    var refPrefix = "batch"
     var docIdVal = ""
-    if (documentId != null && documentId.trim() != "") {
-        refPrefix = documentId.trim()
+    if (documentId != null) {
         docIdVal = documentId.trim()
     }
-    var docPeriod = lookupStatementPeriod(docIdVal)
+    var traceItems: List<InvoiceConfirmTraceItem> = listOf()
+    if (docIdVal == "") {
+        var idx = 0
+        while (idx < items.size) {
+            var it = items.get(idx)
+            var itemSig = sha256HexOfString(it.description().trim().toLowerCase() + "|" + toCents(it.amount()) + "|" + it.category())
+            var extRef = "batch:" + idx + ":" + itemSig.substring(0, 16)
+            traceItems.add(InvoiceConfirmTraceItem(it.description(), it.amount(), it.category(), "", 0, 0, extRef, textOrNull(""), null))
+            idx = idx + 1
+        }
+        var loose = confirmInvoiceTraceItemsWithIdempotency(userId, traceItems, traceItems, documentId)
+        return loose.saved()
+    }
+
     var confirmDoc = findFinancialDocumentRowByKeyRaw(docIdVal)
-    if (docPeriod == "" && confirmDoc != null && confirmDoc.userId == parseUserIdLong(userId)) {
+    if (confirmDoc == null) {
+        throw "PARSE_AMBIGUOUS: documento nao encontrado"
+    }
+    if (confirmDoc.userId != parseUserIdLong(userId)) {
+        throw "UNAUTHORIZED: voce nao tem permissao para confirmar este documento"
+    }
+    var docPeriod = lookupStatementPeriod(docIdVal)
+    if (docPeriod == "") {
         // Sem mês e ano a data gravada seria a de hoje, que não está no documento.
         throw "PARSE_AMBIGUOUS: Não consegui identificar o mês e o ano deste documento. Informe de qual mês e ano são esses gastos antes de confirmar."
     }
-    var defaultIso: String? = textOrNull("")
-    if (docPeriod != "") {
-        defaultIso = resolveTxIsoDate(null, docPeriod)
+    var rev = lookupDocumentReview(docIdVal, userId).review()
+    if (rev == null) {
+        throw "PARSE_AMBIGUOUS: documento nao encontrado"
     }
-    // Quem confirma pode mandar o valor cheio de cada compra ou a lista ja liquida do /parse. Compras iguais
-    // sem estorno explicam os primeiros itens de valor cheio; so o que passar dessa conta recebe o desconto.
-    var offDescs: List<String> = listOf()
-    var offFull: List<Long> = listOf()
-    var offMinor: List<Long> = listOf()
-    var offUsed: List<Int> = listOf()
-    var fullKeep: Map<String, Int> = mapOf()
-    if (docIdVal != "") {
-        var offRev = lookupDocumentReview(docIdVal, userId).review()
-        if (offRev != null) {
-            var net = refundNetting(offRev.transactions())
-            for (var ctx in offRev.transactions()) {
-                var off = refundOffsetOf(net, ctx.id())
-                var cm = ctx.amountMinor()
-                if (cm != null && ctx.direction() != "CREDIT") {
-                    var d = ctx.descriptionRaw()
-                    var nd = ctx.descriptionNormalized()
-                    if (nd != null && nd != "") {
-                        d = nd
+    // Com documento, so entra o que a leitura dele deixa confirmar (mesmos valores, datas e externalRef do chat):
+    // pendencias, pagamentos de fatura, entradas e estornos enviados pelo cliente ficam de fora. O cliente pode
+    // mandar o valor liquido do /parse ou o valor cheio de uma compra com estorno parcial.
+    var candidates = buildConfirmTraceItemsFromReviewFiltered(rev, listOf(), docPeriod)
+    var fullByRef: Map<String, Long> = mapOf()
+    for (var ctx in rev.transactions()) {
+        var cm = ctx.amountMinor()
+        if (cm != null) {
+            fullByRef.put(docIdVal + ":" + ctx.id(), cm)
+        }
+    }
+    var zero: Long = 0
+    var used: List<String> = listOf()
+    var matched: Map<Int, Int> = mapOf()
+    for (var pass = 0; pass < 2; pass++) {
+        var i = 0
+        while (i < items.size) {
+            if (!matched.containsKey(i)) {
+                var wanted = toCents(items.get(i).amount())
+                var key = purchaseDescriptionKey(items.get(i).description())
+                var k = 0
+                while (k < candidates.size) {
+                    var candidate = candidates.get(k)
+                    var value = toCents(candidate.amount())
+                    if (pass == 1) {
+                        value = fullByRef.getOrDefault(candidate.externalRef(), zero)
                     }
-                    var purchaseKey = d.trim().toLowerCase()
-                    if (off > 0) {
-                        offDescs.add(purchaseKey)
-                        offFull.add(cm)
-                        offMinor.add(off)
-                    } else {
-                        purchaseKey = purchaseKey + "|" + cm
-                        fullKeep.put(purchaseKey, fullKeep.getOrDefault(purchaseKey, 0) + 1)
+                    if (value == wanted && !used.contains(candidate.externalRef()) && purchaseDescriptionKey(candidate.description()) == key) {
+                        used.add(candidate.externalRef())
+                        matched.put(i, k)
+                        break
                     }
+                    k = k + 1
                 }
             }
+            i = i + 1
         }
     }
-    var traceItems: List<InvoiceConfirmTraceItem> = listOf()
-    var idx = 0
-    while (idx < items.size) {
-        var it = items.get(idx)
-        var itemSig = sha256HexOfString(it.description().trim().toLowerCase() + "|" + toCents(it.amount()) + "|" + it.category())
-        var extRef = refPrefix + ":" + idx + ":" + itemSig.substring(0, 16)
-        var amount = it.amount()
-        var hit = -1
-        var k = 0
-        var itemKey = it.description().trim().toLowerCase() + "|" + toCents(it.amount())
-        var keep = fullKeep.getOrDefault(itemKey, 0)
-        if (keep > 0) {
-            fullKeep.put(itemKey, keep - 1)
-        }
-        while (k < offDescs.size) {
-            if (keep == 0 && hit < 0 && !offUsed.contains(k) && offDescs.get(k) == it.description().trim().toLowerCase() && offFull.get(k) == toCents(it.amount())) {
-                hit = k
+    var j = 0
+    while (j < items.size) {
+        if (matched.containsKey(j)) {
+            var candidate = candidates.get(matched.getOrDefault(j, 0))
+            var category = sanitizeCategoryForConfirm(items.get(j).category())
+            var envelope = candidate.envelopeId()
+            if (category != candidate.category()) {
+                envelope = textOrNull("")
             }
-            k = k + 1
+            traceItems.add(InvoiceConfirmTraceItem(candidate.description(), candidate.amount(), category, docIdVal, candidate.sourcePage(), candidate.sourceLine(), candidate.externalRef(), candidate.txDate(), envelope))
         }
-        var netMinor = toCents(amount)
-        if (hit >= 0) {
-            offUsed.add(hit)
-            netMinor = offFull.get(hit) - offMinor.get(hit)
-            amount = centsToReais(netMinor)
-        }
-        if (hit < 0 || netMinor > 0) {
-            traceItems.add(InvoiceConfirmTraceItem(it.description(), amount, it.category(), docIdVal, 0, 0, extRef, defaultIso, null))
-        }
-        idx = idx + 1
+        j = j + 1
     }
-    return confirmInvoiceTraceItemsWithIdempotency(userId, traceItems, documentId)
+    if (traceItems.isEmpty()) {
+        var none: List<TransactionOutput> = listOf()
+        return none
+    }
+    var outcome = confirmInvoiceTraceItemsWithIdempotency(userId, traceItems, candidates, docIdVal)
+    var result: List<TransactionOutput> = listOf()
+    for (var s in outcome.saved()) {
+        result.add(s)
+    }
+    for (var r in outcome.repeated()) {
+        result.add(r)
+    }
+    return result
+}
+
+String repeatedPurchasesNotice(Int count) {
+    return "Atenção: " + count + " lançamento(s) deste arquivo já tinham sido importados antes (mesma data, valor e descrição) e não foram gravados de novo."
+}
+
+String confirmFailureMessage() {
+    return "Não consegui salvar agora e nada foi gravado. Tente de novo em instantes."
 }
 
 // =========================================================
@@ -4925,7 +5247,23 @@ IntentResult dispatchFinanceIntent(String authUserId, IntentRequest req) {
         if (traceItems.size == 0) {
             return IntentResult("ERROR", intent, corrId, false, "Nenhum lancamento valido para importar neste documento.", null, listOf("PARSE_AMBIGUOUS"))
         }
-        var saved = confirmInvoiceTraceItemsWithIdempotency(authUserId, traceItems, docId)
+        var documentItems = buildConfirmTraceItemsFromReviewFiltered(rev, listOf(), effectivePeriod)
+        var saved: List<TransactionOutput> = listOf()
+        var repeatedCount = 0
+        var failed = ""
+        try {
+            var outcome = confirmInvoiceTraceItemsWithIdempotency(authUserId, traceItems, documentItems, docId)
+            saved = outcome.saved()
+            repeatedCount = outcome.repeated().size
+        } catch (String e) {
+            failed = e
+        } catch (Exception e) {
+            failed = "erro interno"
+        }
+        if (failed != "") {
+            log.warn("confirmacao de fatura falhou")
+            return IntentResult("ERROR", intent, corrId, false, confirmFailureMessage(), null, listOf("SAVE_FAILED"))
+        }
         var savedTotalCents: Long = 0
         for (var stx in saved) {
             savedTotalCents = savedTotalCents + toCents(stx.value)
@@ -4936,6 +5274,13 @@ IntentResult dispatchFinanceIntent(String authUserId, IntentRequest req) {
         }
         var payload = ConfirmIntentPayload(docId, effectivePeriod, periodLabel, saved.size, centsToReais(savedTotalCents), saved)
         var msg = "Confirmado! Guardei " + saved.size + " lançamento(s) de " + periodLabel.toLowerCase() + " nas suas caixinhas sem duplicidade. Seu Dashboard (em Gastos Calculados) e suas Caixinhas foram atualizados."
+        if (repeatedCount > 0) {
+            if (saved.size == 0) {
+                msg = "Não gravei nada de novo. " + repeatedPurchasesNotice(repeatedCount)
+            } else {
+                msg = msg + " " + repeatedPurchasesNotice(repeatedCount)
+            }
+        }
         return IntentResult("IMPORTADO", intent, corrId, false, msg, json.encode(payload), listOf())
     }
 
@@ -5286,7 +5631,8 @@ ChatDocumentHint? decodeChatDocumentHint(String raw) {
 }
 
 String flowClassOf(CanonicalTransaction ctx) {
-    if (ctx.amountMinor() == null) {
+    // Valor em outra moeda nao e convertido: fica pendente mesmo que a pessoa escolha a categoria.
+    if (ctx.amountMinor() == null || ctx.currency() != "BRL") {
         return "PENDENTE_REVISAO"
     }
     var kind = ctx.kind()
@@ -5296,11 +5642,15 @@ String flowClassOf(CanonicalTransaction ctx) {
     if (kind == "INCOME") {
         return "RECEITA"
     }
-    if (kind == "CARD_EXIT") {
-        return "OPERACAO_CREDITO"
-    }
     if (kind == "REFUND") {
         return "ESTORNO"
+    }
+    // Sem data no documento nao ha em que dia gravar: fica pendente.
+    if (isUndatedTx(ctx)) {
+        return "PENDENTE_REVISAO"
+    }
+    if (kind == "CARD_EXIT") {
+        return "OPERACAO_CREDITO"
     }
     if (kind == "FEE" || kind == "INTEREST") {
         return "DESPESA"
@@ -5377,11 +5727,16 @@ ImportFlowSummary summarizeImportReview(ImportReview rev) {
                 otherIncomeMinor = otherIncomeMinor + v
             }
         } else if (fc == "DESPESA") {
-            expenseCount = expenseCount + 1
-            expenseMinor = expenseMinor + v
+            // Compra estornada por inteiro (liquido zero) nao conta: nao aparece na previa nem e gravada.
+            if (v > 0) {
+                expenseCount = expenseCount + 1
+                expenseMinor = expenseMinor + v
+            }
         } else if (fc == "OPERACAO_CREDITO") {
-            creditCount = creditCount + 1
-            creditMinor = creditMinor + v
+            if (v > 0) {
+                creditCount = creditCount + 1
+                creditMinor = creditMinor + v
+            }
         } else if (fc == "PAGAMENTO_FATURA") {
             payCount = payCount + 1
             payMinor = payMinor + v
@@ -5745,7 +6100,12 @@ ChatInteractionDetails buildInvoiceInteractionDetails(ImportReview rev, ImportFl
             if (lr != null) {
                 rNum = lr
             }
-            detailItems.add("Pendente: " + redactExtractedText("" + descText, "PIX_OUT", "PIX_PF_NEEDS_REVIEW") + " · " + formatBrl(valMinor) + " (página " + pNum + ", linha " + rNum + ")")
+            // Zero so existe em item pendente quando o valor esta em outra moeda.
+            var valText = formatBrl(valMinor)
+            if (valMinor == 0) {
+                valText = "não convertido para reais"
+            }
+            detailItems.add("Pendente: " + redactExtractedText("" + descText, "PIX_OUT", "PIX_PF_NEEDS_REVIEW") + " · " + valText + " (página " + pNum + ", linha " + rNum + ")")
         }
     }
     return ChatInteractionDetails("Detalhes da análise", detailItems)
@@ -5867,7 +6227,8 @@ ChatInteractionPayload buildReviewChecklistPayload(ImportReview rev, ImportFlowS
     for (var ctx in rev.transactions()) {
         var fc = flowClassOf(ctx)
         var m = ctx.amountMinor()
-        if (fc == "PENDENTE_REVISAO" && m != null && m > 0) {
+        // Sem data nao se resolve escolhendo caixinha: fica fora da selecao (a lista em texto avisa).
+        if (fc == "PENDENTE_REVISAO" && m != null && m > 0 && !isUndatedTx(ctx)) {
             var pNum = 1
             var rNum = 0
             var ev = ctx.evidence()
@@ -6465,7 +6826,7 @@ String buildInvoiceChatReplyWithFilename(ImportFlowSummary s, Bool reconciled, S
     }
     // Os valores (separados por natureza) ficam no card; o texto só anuncia e
     // reforça a segurança.
-    return headline + "\n\nPara sua segurança, censurei todos os dados sensíveis que possam comprometer o usuário Organiza 💙"
+    return headline + "\n\nPara sua segurança, censurei todos os dados sensíveis que possam comprometer o usuário Organiza."
 }
 
 String buildInvoiceChatReply(ImportFlowSummary s, Bool reconciled) {
@@ -6477,30 +6838,34 @@ Bool mentionsStatement(String message) {
     return lower.contains("fatura") || lower.contains("extrato") || lower.contains("lancamento") || lower.contains("lançamento")
 }
 
+// Só uma ordem clara de gravar confirma. Pergunta, negação, adiamento, condição ou ressalva não.
 Bool isChatInvoiceConfirmIntent(String message) {
     var lower = normalizeOcrText(message).toLowerCase()
-    if (lower == "") {
+    if (lower == "" || lower.contains("?") || lower.contains("cancela") || lower.contains("recusa") || lower.contains("analis") || lower.contains("o que tem") || lower.contains("resumo")) {
         return false
     }
-    if (lower.contains("nao ") || lower.contains("não ") || lower == "nao" || lower == "não" || lower.contains("cancela") || lower.contains("recusa") || lower.contains("depois") || lower.contains("analis") || lower.contains("o que tem") || lower.contains("resumo")) {
-        return false
-    }
-    var exact = listOf("sim", "ok", "confirmo", "confirmar", "salvar", "salva", "pode salvar", "sim, pode salvar", "pode distribuir", "distribuir", "distribua", "pode confirmar", "sim, distribua", "sim, distribuir")
-    for (var e in exact) {
-        if (lower == e) {
-            return true
+    var blockers = listOf("não", "nao", "nem", "nunca", "espera", "espere", "esperar", "aguarda", "aguarde", "calma", "depois", "antes", "ainda", "se", "como", "quanto", "quantos", "quais", "qual", "posso", "que", "quando", "será", "sera", "menos", "exceto", "só", "so", "apenas", "somente", "mas")
+    var phrase = ""
+    for (var word in lower.replaceAll("[^\\p{L}0-9]+", " ").trim().split(" ")) {
+        if (blockers.contains(word)) {
+            return false
         }
-    }
-    var markers = listOf("confirmo", "confirmar", "pode salvar", "pode distribuir", "salva nas caixinhas", "salvar nas caixinhas", "salvar os gastos", "confirmar importacao", "confirmar importação", "distribua nas caixinhas", "distribuir nas caixinhas")
-    for (var m in markers) {
-        if (lower.contains(m)) {
-            return true
+        if (phrase != "") {
+            phrase = phrase + " "
         }
+        phrase = phrase + word
     }
-    if (lower.startsWith("sim ") || lower.startsWith("sim,") || lower.startsWith("pode sim")) {
+    var exact = listOf("sim", "confirmo", "confirmar", "confirmado", "sim confirmo", "sim confirmar", "salvar", "salva", "sim salvar", "sim salva", "distribuir", "distribua", "sim distribuir", "sim distribua", "pode sim", "sim pode")
+    if (exact.contains(phrase)) {
         return true
     }
-    return false
+    var markers = listOf("pode salvar", "pode distribuir", "pode confirmar", "pode registrar", "pode guardar", "salva nas caixinhas", "salvar nas caixinhas", "salve nas caixinhas", "salvar os gastos", "salva os gastos", "confirmar importacao", "confirmar importação", "distribua nas caixinhas", "distribuir nas caixinhas")
+    for (var m in markers) {
+        if (phrase.contains(m)) {
+            return true
+        }
+    }
+    return phrase.startsWith("confirmo ") || phrase.startsWith("sim confirmo ")
 }
 
 Bool recentChatAskedInvoiceConfirm(String userId) {
@@ -6580,8 +6945,29 @@ InvoiceChatTurnResult? confirmDocumentFromChatTurnWithPeriod(String userId, Stri
     }
 
     var alreadyByReceipt = loadConfirmedOutputsFromReceipt(userId, "conf_doc_" + userId + "_" + targetDocId) != null
-    var wasAlreadyImported = rev.confirmedByUser() || alreadyByReceipt
-    var saved = confirmInvoiceTraceItemsWithIdempotency(userId, traceItems, targetDocId)
+    var saved: List<TransactionOutput> = listOf()
+    var repeatedCount = 0
+    var insertedCount = 0
+    var failed = false
+    try {
+        var outcome = confirmInvoiceTraceItemsWithIdempotency(userId, traceItems, traceItems, targetDocId)
+        saved = outcome.saved()
+        repeatedCount = outcome.repeated().size
+        insertedCount = outcome.inserted()
+    } catch (String e) {
+        failed = true
+    } catch (Exception e) {
+        failed = true
+    }
+    if (failed) {
+        log.warn("confirmacao de fatura pelo chat falhou")
+        return InvoiceChatTurnResult(confirmFailureMessage(), null)
+    }
+    if (saved.size == 0 && repeatedCount > 0) {
+        return InvoiceChatTurnResult("Não gravei nada de novo. " + repeatedPurchasesNotice(repeatedCount), null)
+    }
+    // Outra confirmacao do mesmo documento pode ter gravado tudo entre o clique e a trava.
+    var wasAlreadyImported = rev.confirmedByUser() || alreadyByReceipt || (insertedCount == 0 && repeatedCount == 0)
 
     var savedTotalCents: Long = 0
     var envIds: List<String> = listOf()
@@ -6630,10 +7016,14 @@ InvoiceChatTurnResult? confirmDocumentFromChatTurnWithPeriod(String userId, Stri
         periodPt = effectivePeriod
     }
     var registeredInteraction = buildInvoiceRegisteredPayload(targetDocId, effectivePeriod, periodPt, saved.size, savedTotalCents, wasAlreadyImported)
-    if (wasAlreadyImported) {
-        return InvoiceChatTurnResult(catalogDuplicidadeDetectada(docFilename, saved.size, savedTotalCents, envLines, modelLine, effectivePeriod), registeredInteraction)
+    var repeatedNote = ""
+    if (repeatedCount > 0) {
+        repeatedNote = "\n\n" + repeatedPurchasesNotice(repeatedCount)
     }
-    return InvoiceChatTurnResult(catalogImportacaoConcluida(docFilename, saved.size, savedTotalCents, envLines, modelLine, effectivePeriod), registeredInteraction)
+    if (wasAlreadyImported) {
+        return InvoiceChatTurnResult(catalogDuplicidadeDetectada(docFilename, saved.size, savedTotalCents, envLines, modelLine, effectivePeriod) + repeatedNote, registeredInteraction)
+    }
+    return InvoiceChatTurnResult(catalogImportacaoConcluida(docFilename, saved.size, savedTotalCents, envLines, modelLine, effectivePeriod) + repeatedNote, registeredInteraction)
 }
 
 String? confirmDocumentFromChatWithPeriod(String userId, String? documentId, String? explicitPeriod) {
@@ -6701,7 +7091,8 @@ InvoiceChatTurnResult? reclassifyPendingDocumentItemTurnFromChat(String userId, 
     var updatedRow = 1
     var foundPending = false
     for (var r in rows) {
-        if (!foundPending && r.direction != "CREDIT" && r.kind != "INCOME" && r.kind != "PAYMENT" && r.kind != "CARD_EXIT" && r.kind != "REFUND" && r.reviewStatus != "CONFIRMED") {
+        // Sem data ou em outra moeda nao se resolve escolhendo categoria.
+        if (!foundPending && r.currency == "BRL" && nullToText(r.txDate) != "" && r.direction != "CREDIT" && r.kind != "INCOME" && r.kind != "PAYMENT" && r.kind != "CARD_EXIT" && r.kind != "REFUND" && r.reviewStatus != "CONFIRMED") {
             saveExtractedTransactionRow(ExtractedTransactionRow(
                 r.id, r.documentId, r.userId, r.itemKey, r.txDate, r.descriptionRaw, r.descriptionNormalized,
                 r.amountMinor, r.currency, r.direction, r.kind, r.installment,
@@ -6784,6 +7175,22 @@ InvoiceChatTurnResult? buildCategoryPreviewTurnBeforeSave(String userId, String?
     // (catalogConfirmacaoCaixinhas) repetia tudo e somava naturezas diferentes.
     var msg = "Confira seus gastos abaixo e escolha o que vai para as suas caixinhas. Nada é salvo antes da sua confirmação."
     return InvoiceChatTurnResult(msg, buildInvoiceRegisterPayload(rev, s, fname))
+}
+
+InvoiceChatTurnResult? previewWithPeriodTurn(String userId, String documentId, String period) {
+    var targetDocId = documentId
+    if (targetDocId == "") {
+        var latest = findLatestFinancialDocumentRowByUser(userId)
+        if (latest == null) {
+            return null
+        }
+        targetDocId = latest.docKey
+    }
+    var docRow = findFinancialDocumentRowByKeyRaw(targetDocId)
+    if (docRow != null && docRow.userId == parseUserIdLong(userId) && docRow.statementPeriod.trim() == "") {
+        persistDocumentStatementPeriod(docRow, period)
+    }
+    return buildCategoryPreviewTurnBeforeSave(userId, targetDocId)
 }
 
 String? buildCategoryPreviewBeforeSave(String userId, String? documentId) {
@@ -6893,6 +7300,67 @@ InvoiceChatTurnResult? understandStatementTurn(String userId, String documentId,
     return InvoiceChatTurnResult(reply + "\n\n" + invoiceEducationTipForSummary(s), payload)
 }
 
+// A data pedida nao existe no app; com a fatura ainda em revisao, as quatro acoes continuam na tela.
+InvoiceChatTurnResult statementDateTurn(String userId, String documentId) {
+    var docId = documentId
+    if (docId == "") {
+        docId = latestReadStatementId(userId)
+    }
+    if (docId != "") {
+        var row = findFinancialDocumentRowByKeyRaw(docId)
+        if (row != null && row.userId == parseUserIdLong(userId) && row.status == "EM_REVISAO") {
+            var rev = lookupDocumentReview(docId, userId).review()
+            if (rev != null) {
+                var full = buildInvoiceInteractionPayload(rev, summarizeImportReview(rev), humanFilenameForDocId(docId))
+                return InvoiceChatTurnResult("Não tenho essa informação.", ChatInteractionPayload("INVOICE_ACTIONS", full.prompt(), full.documentId(), full.period(), full.periodLabel(), null, null, null, null, full.options(), listOf()))
+            }
+        }
+    }
+    return InvoiceChatTurnResult("Não tenho essa informação.", null)
+}
+
+// O que a leitura nao trouxe (imagem, linha ilegivel, outra moeda, sem data), para dizer na resposta. "" = nada.
+String importNotices(ImportReview rev) {
+    var prefixes = listOf(IMAGE_PAGE_PREFIX(), "OCR_UNAVAILABLE: ", UNREAD_LINE_PREFIX(), FOREIGN_CURRENCY_PREFIX(), MISSING_DATE_PREFIX())
+    var out = ""
+    var unread = 0
+    for (var prefix in prefixes) {
+        for (var w in rev.warnings()) {
+            if (w.startsWith(prefix)) {
+                var show = true
+                if (prefix == UNREAD_LINE_PREFIX()) {
+                    unread = unread + 1
+                    show = unread <= 3
+                }
+                if (show) {
+                    if (out != "") {
+                        out = out + "\n"
+                    }
+                    out = out + w.substring(prefix.length())
+                }
+            }
+        }
+    }
+    if (unread > 3) {
+        out = out + "\nE mais " + (unread - 3) + " linha(s) que não consegui ler."
+    }
+    return out
+}
+
+// O ultimo arquivo enviado falhou por falta de leitor de imagem? Devolve o motivo para o chat.
+String latestImageNotRead(String userId) {
+    var latest = findLatestFinancialDocumentRowByUser(userId)
+    if (latest == null) {
+        return ""
+    }
+    for (var w in decodeWarningsText(latest.warningsText)) {
+        if (w.startsWith("OCR_UNAVAILABLE: ")) {
+            return w.substring("OCR_UNAVAILABLE: ".length())
+        }
+    }
+    return ""
+}
+
 // Resposta deterministica do chat sobre documento (ANALISAR_FATURA e confirmacao Passo 2).
 // null = mensagem nao e sobre documento. Roda ANTES do ramo LLM.
 InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String rawBody) {
@@ -6912,7 +7380,7 @@ InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String 
 
     // 0. Data da fatura e os botões "Entender" (antes da rota educativa, que ignora o documento).
     if (asksStatementDate(lowerMsg)) {
-        return InvoiceChatTurnResult("Não tenho essa informação.", null)
+        return statementDateTurn(userId, docId)
     }
     if (lowerMsg == "entender meus gastos") {
         var understandTurn = understandStatementTurn(userId, docId, false)
@@ -6936,6 +7404,10 @@ InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String 
 
     // 1b. Fallback determinístico quando o arquivo enviado não consta como fatura / 0 lançamentos identificados.
     if (lowerMsg.contains("0 lançamentos") || lowerMsg.contains("0 lancamentos") || lowerMsg.contains("falha na extração") || lowerMsg.contains("falha na extracao") || (lowerMsg.startsWith("arquivo ") && lowerMsg.contains("enviado:") && lowerMsg.contains("0 "))) {
+        var imageNotice = latestImageNotRead(userId)
+        if (imageNotice != "") {
+            return InvoiceChatTurnResult(imageNotice, null)
+        }
         return InvoiceChatTurnResult(catalogDocumentoNaoFatura(), null)
     }
 
@@ -6967,6 +7439,7 @@ InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String 
                 var sEdit = summarizeImportReview(revEdit)
                 var editFilename = cleanInteractionFilename("", targetEditDocId)
                 var pendList = ""
+                var canCategorize = false
                 for (var ln in sEdit.lines()) {
                     if (ln.flowClass() == "PENDENTE_REVISAO") {
                         var dTxt = ln.descriptionRaw()
@@ -6980,14 +7453,28 @@ InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String 
                         var rN = 0
                         var lr = ln.row()
                         if (lr != null) { rN = lr }
-                        pendList = pendList + dTxt + " · " + formatBrl(vMin) + " (página " + pN + ", linha " + rN + ")\n"
+                        var valueText = formatBrl(vMin)
+                        var note = ""
+                        for (var ctx in revEdit.transactions()) {
+                            if (ctx.id() == ln.txId()) {
+                                if (ctx.currency() != "BRL") {
+                                    valueText = "não convertido para reais"
+                                    note = " · me conte o valor em reais"
+                                } else if (isUndatedTx(ctx)) {
+                                    note = " · sem data no documento"
+                                } else {
+                                    canCategorize = true
+                                }
+                            }
+                        }
+                        pendList = pendList + dTxt + " · " + valueText + " (página " + pN + ", linha " + rN + ")" + note + "\n"
                     }
                 }
                 if (pendList != "") {
-                    return InvoiceChatTurnResult(
-                        catalogTransacaoPendente(editFilename, sEdit.pendingCount(), pendList),
-                        buildReviewChecklistPayload(revEdit, sEdit, editFilename)
-                    )
+                    if (!canCategorize) {
+                        return InvoiceChatTurnResult(catalogTransacaoPendente(editFilename, sEdit.pendingCount(), pendList), null)
+                    }
+                    return InvoiceChatTurnResult(catalogTransacaoPendente(editFilename, sEdit.pendingCount(), pendList), buildReviewChecklistPayload(revEdit, sEdit, editFilename))
                 }
                 if (sEdit.confirmableExpenseCount() > 0) {
                     return InvoiceChatTurnResult(
@@ -7022,9 +7509,13 @@ InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String 
         }
     }
 
+    // Informar o mês e o ano só completa o documento e mostra a prévia: gravar exige confirmação.
     var periodReply = parsePeriodParam(message)
     if (periodReply != "" && recentChatAskedPeriodConfirm(userId)) {
-        return confirmDocumentFromChatTurnWithPeriod(userId, textOrNull(docId), periodReply)
+        var periodPreview = previewWithPeriodTurn(userId, docId, periodReply)
+        if (periodPreview != null) {
+            return periodPreview
+        }
     }
 
     // 3b. Resposta afirmativa inicial após a análise da fatura -> abre template de registro com checkboxes antes de salvar.
@@ -7066,10 +7557,12 @@ InvoiceChatTurnResult? invoiceChatTurnFor(String userId, String message, String 
         if (rev != null) {
             var s = summarizeImportReview(rev)
             var fname = humanFilenameForDocId(rev.documentId())
-            return InvoiceChatTurnResult(
-                buildInvoiceChatReplyWithFilename(s, rev.reconciled(), fname),
-                buildInvoiceInteractionPayload(rev, s, fname)
-            )
+            var reply = buildInvoiceChatReplyWithFilename(s, rev.reconciled(), fname)
+            var notices = importNotices(rev)
+            if (notices != "") {
+                reply = reply + "\n\n" + notices
+            }
+            return InvoiceChatTurnResult(reply, buildInvoiceInteractionPayload(rev, s, fname))
         }
     }
     if (res.status() == "FALHA_EXTRACAO") {

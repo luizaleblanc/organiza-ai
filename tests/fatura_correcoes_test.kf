@@ -1,0 +1,658 @@
+// Correções da fatura, das caixinhas e do POST de transações antes da homologação. Todos os PDFs e dados são
+// sintéticos. Uso, na raiz do repositório e com o servidor no ar:
+//   BASE_URL=http://localhost:8182 kof test tests/fatura_correcoes_test.kf
+// Opcionais:
+//   BASE_URL_2       segunda instância sobre o MESMO banco (confirmação simultânea em duas instâncias)
+//   BASE_URL_SEM_OCR instância sem motor de OCR (PATH sem o PowerShell, ou o contêiner Linux)
+import apoio.Cliente
+
+record Item(String id, Long amountCents)
+record CartaoCompleto(String type, String? documentId, String? period, List<Opcao> options, List<Item> items)
+record Conversa(String reply, CartaoCompleto? interaction)
+record RespostaIntencao(String status, String message, String? dataJson)
+record ItemParse(String description, Double amount, String category)
+record Parse(String documentId, String status, Bool reconciled, List<String> warnings, List<ItemParse> transactions)
+record GravadoRota(Int saved, List<Transacao> transactions)
+
+// ---------- PDF sintético ----------
+
+String conteudoDeLinhas(List<String> linhas) {
+    var conteudo = "BT\n/F1 10 Tf\n14 TL\n50 800 Td\n"
+    for (var l in linhas) {
+        conteudo += "(" + l.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ") Tj T*\n"
+    }
+    return conteudo + "ET"
+}
+
+// Objetos numerados a partir de 1. Cada caractere é um byte (latin1).
+String pdfDeObjetos(List<String> objetos) {
+    var pdf = "%PDF-1.4\n"
+    var n = 0
+    for (var o in objetos) {
+        n = n + 1
+        pdf += n + " 0 obj\n" + o + "\nendobj\n"
+    }
+    return pdf + "%%EOF\n"
+}
+
+String stream(String conteudo) {
+    return "<< /Length " + conteudo.length + " >>\nstream\n" + conteudo + "\nendstream"
+}
+
+// Uma página de texto a cada 40 linhas. "marca" muda os bytes sem mudar o conteúdo lido.
+String pdfDeLinhas(List<String> linhas, String marca) {
+    var objetos = listOf("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 >>")
+    var pagina: List<String> = listOf()
+    for (var l in linhas) {
+        pagina.add(l)
+        if (pagina.size == 40) {
+            objetos.add(stream(conteudoDeLinhas(pagina)))
+            pagina = listOf<String>()
+        }
+    }
+    if (!pagina.isEmpty()) {
+        objetos.add(stream(conteudoDeLinhas(pagina)))
+    }
+    return pdfDeObjetos(objetos) + "% " + marca + "\n"
+}
+
+String base64DoTexto(String bytesLatin1) {
+    var dados = new Int[bytesLatin1.length]
+    for (var i = 0; i < bytesLatin1.length; i++) {
+        dados[i] = bytesLatin1.charAt(i) as Int
+    }
+    return base64DeBytes(dados)
+}
+
+Resposta enviarPdf(String base, String token, String pdf, String nome) {
+    return chamarEm(base, "POST", "/api/documents/upload", token, corpoDeEnvio(base64DoTexto(pdf), nome, false))
+}
+
+Envio lerPdf(String token, String pdf, String nome) {
+    return json.decode<Envio>(exigir(enviarPdf("", token, pdf, nome), 200, "envio de " + nome))
+}
+
+Parse analisarPdf(String token, String pdf, String nome) {
+    var corpo = "{\"fileBase64\":\"" + base64DoTexto(pdf) + "\",\"filename\":\"" + nome + "\"}"
+    return json.decode<Parse>(exigir(chamar("POST", "/api/invoices/parse", token, corpo), 200, "parse de " + nome))
+}
+
+// ---------- chamadas ----------
+
+Resposta chamarEm(String base, String metodo, String rota, String token, String corpo) {
+    var url = base
+    if (url == "") {
+        url = ambiente("BASE_URL", "http://localhost:8000")
+    }
+    var cabecalhos = "Content-Type: application/json"
+    if (token != "") {
+        cabecalhos += "\nAuthorization: Bearer " + token
+    }
+    var r = http.send(metodo, url + rota, corpo, cabecalhos)
+    return Resposta(r.status(), r.body())
+}
+
+Conversa falar(String token, String mensagem, String documentId) {
+    var corpo = "{\"message\":\"" + mensagem + "\""
+    if (documentId != "") {
+        corpo += ",\"documentId\":\"" + documentId + "\""
+    }
+    return json.decode<Conversa>(exigir(chamar("POST", "/api/chat/message", token, corpo + "}"), 200, "chat '" + mensagem + "'"))
+}
+
+// Exatamente o corpo que a tela envia no botão "Confirmar e registrar" (frontend/core/chat_api.kf).
+String corpoDoBotao(String documentId, String selecionados, String periodo) {
+    return "{\"intent\":\"CONFIRMAR_IMPORTACAO\",\"attachmentIds\":[\"" + documentId + "\"],\"parameters\":{\"selectedIds\":\"" + selecionados + "\",\"period\":\"" + periodo + "\"}}"
+}
+
+Resposta confirmarBotao(String base, String token, String documentId, String selecionados, String periodo) {
+    return chamarEm(base, "POST", "/api/intents/dispatch", token, corpoDoBotao(documentId, selecionados, periodo))
+}
+
+String itemJson(String descricao, String valor, String categoria) {
+    return "{\"description\":\"" + descricao + "\",\"amount\":" + valor + ",\"category\":\"" + categoria + "\"}"
+}
+
+Resposta confirmarRota(String base, String token, String documentId, List<String> itens) {
+    return chamarEm(base, "POST", "/api/invoices/confirm", token, "{\"items\":[" + itens.join(",") + "],\"documentId\":\"" + documentId + "\"}")
+}
+
+String gravado(String token) {
+    var lista = transacoes(token)
+    return lista.size + " transações, " + somaTransacoes(lista) + " centavos"
+}
+
+String datas(String token) {
+    return transacoes(token).map((t: Transacao) -> "" + t.createdAt()).map((d: String) -> d.substring(0, 10)).sorted().join(", ")
+}
+
+String fecharAspas(Int n) {
+    return "" + n
+}
+
+// ---------- 4. centavos ----------
+
+test "4. POST /api/transactions preserva os centavos" {
+    var antes = Placar.falhou
+    var token = novaConta("centavos")
+    var a = chamar("POST", "/api/transactions", token, "{\"description\":\"Padaria\",\"amount\":45.90,\"category\":\"FOOD\",\"currency\":\"BRL\"}")
+    conferir("P4-01 45,90 aceito", "200", "" + a.status())
+    var b = chamar("POST", "/api/transactions", token, "{\"description\":\"Bala\",\"amount\":0.29,\"category\":\"FOOD\",\"currency\":\"BRL\"}")
+    conferir("P4-02 0,29 aceito", "200", "" + b.status())
+    var c = chamar("POST", "/api/transactions", token, "{\"description\":\"Uber\",\"amount\":45,\"category\":\"TRANSPORT\",\"currency\":\"BRL\"}")
+    conferir("P4-03 inteiro continua aceito", "200", "" + c.status())
+    conferir("P4-04 centavos gravados", "29, 4500, 4590", transacoes(token).map((t: Transacao) -> centavos(t.value())).sorted().map((v: Long) -> "" + v).join(", "))
+    conferir("P4-05 menos de um centavo recusado", "400", "" + chamar("POST", "/api/transactions", token, "{\"description\":\"X\",\"amount\":0.001,\"category\":\"FOOD\",\"currency\":\"BRL\"}").status())
+    fechar(antes)
+}
+
+// ---------- 5. só grava com confirmação explícita ----------
+
+test "5. AGY-09: informar mês e ano mostra a prévia e não grava" {
+    var antes = Placar.falhou
+    var token = novaConta("periodo")
+    var doc = lerPdf(token, pdfDeLinhas(listOf("Extrato sintetico 01/11 a 14/11", "03/11 Supermercado Sendas 150,00"), "p"), "sem-ano.pdf").documentId()
+    var pergunta = falar(token, "Analise a fatura", doc)
+    conferirContem("P5-01 pede mês e ano", "de qual mês e ano", pergunta.reply())
+    var previa = falar(token, "novembro de 2026", "")
+    var cartao = previa.interaction()
+    var tipo = "sem cartão"
+    var periodo = ""
+    var id = ""
+    if (cartao != null) {
+        tipo = cartao.type()
+        periodo = "" + cartao.period()
+        id = cartao.items().map((i: Item) -> i.id()).join(",")
+    }
+    conferir("P5-02 responder o período não grava", "0 transações, 0 centavos", gravado(token))
+    conferir("P5-03 mostra a prévia com o período", "INVOICE_REGISTER 2026-11", tipo + " " + periodo)
+    conferir("P5-04 botão da tela grava", "200 1 transações, 15000 centavos", confirmarBotao("", token, doc, id, periodo).status() + " " + gravado(token))
+    fechar(antes)
+}
+
+test "5. AGY-10: só confirmação explícita grava" {
+    var antes = Placar.falhou
+    var token = novaConta("explicito")
+    var doc = lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf").documentId()
+    falar(token, "Fatura enviada", doc)
+    falar(token, "Organizar meus gastos", "")
+    var frases = listOf("sim, entendi", "ok", "espera", "sim, mas antes me explica", "posso salvar?", "pode salvar?", "nao pode salvar ainda", "sim, quanto deu o mercado?")
+    var i = 0
+    for (var frase in frases) {
+        i = i + 1
+        falar(token, frase, "")
+        conferir("P5-10." + i + " '" + frase + "' não grava", "0 transações, 0 centavos", gravado(token))
+    }
+    var comDocumento = listOf("sim, entendi", "ok", "espera", "pode salvar?", "confirmo depois")
+    for (var frase in comDocumento) {
+        i = i + 1
+        falar(token, frase, doc)
+        conferir("P5-10." + i + " '" + frase + "' com documentId não grava", "0 transações, 0 centavos", gravado(token))
+    }
+    falar(token, "sim, pode distribuir", "")
+    conferir("P5-11 confirmação explícita grava", "6 transações, 64491 centavos", gravado(token))
+    fechar(antes)
+}
+
+// Depende também do AGY-08 (backend/coach.kf): a resposta do coach a "confirmo depois" arma uma segunda rota de
+// confirmação, que não passa por isChatInvoiceConfirmIntent.
+test "5. AGY-10 com AGY-08: 'sim, entendi' depois da resposta do coach não grava" {
+    var antes = Placar.falhou
+    var token = novaConta("explicito-coach")
+    var doc = lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf").documentId()
+    falar(token, "Fatura enviada", doc)
+    falar(token, "Organizar meus gastos", "")
+    falar(token, "confirmo depois", "")
+    conferir("P5-12 'confirmo depois' não grava", "0 transações, 0 centavos", gravado(token))
+    falar(token, "sim, entendi", "")
+    conferir("P5-13 'sim, entendi' não grava", "0 transações, 0 centavos", gravado(token))
+    fechar(antes)
+}
+
+test "5. botão Confirmar e registrar da tela, depois de 'Organizar meus gastos'" {
+    var antes = Placar.falhou
+    var token = novaConta("botao")
+    var doc = lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf").documentId()
+    var previa = falar(token, "Organizar meus gastos", doc)
+    var ids = ""
+    var periodo = ""
+    var cartao = previa.interaction()
+    if (cartao != null) {
+        ids = cartao.items().map((i: Item) -> i.id()).join(",")
+        periodo = "" + cartao.period()
+    }
+    var r = confirmarBotao("", token, doc, ids, periodo)
+    conferir("P5-20 botão confirma", "200 IMPORTADO", r.status() + " " + json.decode<RespostaIntencao>(r.corpo()).status())
+    conferir("P5-21 gravado", "6 transações, 64491 centavos", gravado(token))
+    fechar(antes)
+}
+
+// ---------- 6. mais de 100 lançamentos ----------
+
+List<String> linhasEmMassa(Int n) {
+    var linhas = listOf("Extrato sintetico 01/11/2026 a 30/11/2026")
+    for (var i = 1; i <= n; i++) {
+        var dia = 1 + i % 28
+        var d = "" + dia
+        if (dia < 10) {
+            d = "0" + dia
+        }
+        linhas.add(d + "/11 Supermercado Numero " + i + " 1,00")
+    }
+    return linhas
+}
+
+test "6. 101 ou mais lançamentos confirmam, tudo gravado" {
+    var antes = Placar.falhou
+    var token = novaConta("massa")
+    var envio = lerPdf(token, pdfDeLinhas(linhasEmMassa(130), "massa"), "massa.pdf")
+    conferir("P6-01 lidos", "130", "" + envio.review().extractedCount())
+    var r = confirmarBotao("", token, envio.documentId(), "", "2026-11")
+    conferir("P6-02 botão sem 500", "200", "" + r.status())
+    conferir("P6-03 todos gravados", "130 transações, 13000 centavos", gravado(token))
+    conferir("P6-04 caixinhas com o mesmo total", "13000", "" + somaCaixinhas(caixinhas(token)))
+    conferir("P6-05 repetir não duplica", "200 130 transações, 13000 centavos", confirmarBotao("", token, envio.documentId(), "", "2026-11").status() + " " + gravado(token))
+    var chat = novaConta("massa-chat")
+    var doc = lerPdf(chat, pdfDeLinhas(linhasEmMassa(101), "massa-chat"), "massa-chat.pdf").documentId()
+    var resposta = chamar("POST", "/api/chat/message", chat, "{\"message\":\"pode salvar\",\"documentId\":\"" + doc + "\"}")
+    conferir("P6-06 chat com 101 sem 500", "200 101 transações, 10100 centavos", resposta.status() + " " + gravado(chat))
+    fechar(antes)
+}
+
+// ---------- 7. moeda estrangeira ----------
+
+test "7. US$, USD, EUR e € não são gravados como reais" {
+    var antes = Placar.falhou
+    var token = novaConta("moeda")
+    var euro = "\u0080"
+    var linhas = listOf("Extrato sintetico 01/11/2026 a 30/11/2026",
+        "03/11 Amazon US$ 20,00", "04/11 Hotel EUR 100,00", "05/11 Steam 30,00 USD", "06/11 Loja " + euro + " 15,00",
+        "07/11 Apple USD20,00", "08/11 Padaria Central 12,00", "09/11 Amazon Marketplace US$ 20,00 110,00", "10/11 Cinema 40,00 " + euro)
+    var envio = lerPdf(token, pdfDeLinhas(linhas, "moeda"), "moeda.pdf")
+    var doc = envio.documentId()
+    var aviso = envio.review().warnings().filter((w: String) -> w.toLowerCase().contains("moeda estrangeira")).size
+    conferir("P7-01 há aviso de moeda estrangeira", "true", "" + (aviso > 0))
+    var conversa = falar(token, "Fatura enviada", doc)
+    conferirContem("P7-02 a resposta avisa", "moeda estrangeira", conversa.reply())
+    confirmarBotao("", token, doc, "", "2026-11")
+    conferir("P7-03 só reais gravados", "2 transações, 12200 centavos", gravado(token))
+    // Mesmo que a pessoa classifique o item pendente, ele continua sem entrar como reais.
+    var ids = envio.review().transactions().map((l: Lancamento) -> "\"" + l.id() + "\"").join(",")
+    chamar("POST", "/api/documents/" + doc + "/reclassify", token, "{\"transactionIds\":[" + ids + "],\"category\":\"OTHER\"}")
+    falar(token, "esse Pix foi lazer", "")
+    confirmarBotao("", token, doc, "", "2026-11")
+    falar(token, "pode salvar", doc)
+    conferir("P7-04 classificar não transforma em reais", "0", "" + transacoes(token).count((t: Transacao) -> centavos(t.value()) == 2000 || centavos(t.value()) == 10000 || centavos(t.value()) == 3000 || centavos(t.value()) == 1500 || centavos(t.value()) == 4000))
+    var parse = analisarPdf(token, pdfDeLinhas(linhas, "moeda"), "moeda.pdf")
+    conferir("P7-05 /api/invoices/parse não devolve o estrangeiro como valor", "false", "" + parse.transactions().any((t: ItemParse) -> centavos(t.amount()) == 2000 || centavos(t.amount()) == 10000 || centavos(t.amount()) == 3000))
+    fechar(antes)
+}
+
+// ---------- 8. sem data ----------
+
+test "8. lançamento sem data vira pendência, nunca dia 15" {
+    var antes = Placar.falhou
+    var token = novaConta("semdata")
+    var linhas = listOf("Extrato sintetico de teste 2026", "Farmacia Modelo 10,00", "Supermercado Sendas 30,00", "20/11 Restaurante Sabor 25,00")
+    var envio = lerPdf(token, pdfDeLinhas(linhas, "semdata"), "semdata.pdf")
+    var doc = envio.documentId()
+    conferir("P8-01 há aviso de data ausente", "true", "" + envio.review().warnings().any((w: String) -> w.toLowerCase().contains("sem data")))
+    var conversa = falar(token, "Fatura enviada", doc)
+    conferirContem("P8-02 a resposta avisa", "sem data", conversa.reply())
+    confirmarBotao("", token, doc, "", "2026-11")
+    conferir("P8-03 só o datado é gravado", "1 transações, 2500 centavos", gravado(token))
+    var ids = envio.review().transactions().map((l: Lancamento) -> "\"" + l.id() + "\"").join(",")
+    chamar("POST", "/api/documents/" + doc + "/reclassify", token, "{\"transactionIds\":[" + ids + "],\"category\":\"OTHER\"}")
+    confirmarBotao("", token, doc, "", "2026-11")
+    confirmarRota("", token, doc, listOf(itemJson("Farmacia Modelo", "10.0", "PHARMA"), itemJson("Restaurante Sabor", "25.0", "FOOD")))
+    conferir("P8-04 classificar ou usar a rota não grava o sem data", "1 transações, 2500 centavos", gravado(token))
+    conferir("P8-05 nenhuma data inventada", "2026-11-20", datas(token))
+    fechar(antes)
+}
+
+// ---------- 9. avisos ----------
+
+// Página 1 com texto e página 2 só com imagem.
+String pdfMisto() {
+    var imagem = "<< /Type /XObject /Subtype /Image /Width 8 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 8 >>\nstream\nAAAAAAAA\nendstream"
+    return pdfDeObjetos(listOf("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 2 >>",
+        stream(conteudoDeLinhas(listOf("Extrato sintetico 01/11/2026 a 30/11/2026", "03/11 Supermercado Sendas 150,00"))),
+        imagem, stream("q 500 0 0 700 40 40 cm /Im1 Do Q")))
+}
+
+String avisos(Envio e) {
+    return e.review().warnings().join(" | ")
+}
+
+test "9. página em imagem e linha não reconhecida geram aviso" {
+    var antes = Placar.falhou
+    var token = novaConta("avisos")
+    var misto = lerPdf(token, pdfMisto(), "misto.pdf")
+    conferirContem("P9-01 aviso de página em imagem", "imagem", avisos(misto))
+    conferir("P9-02 não dá a leitura por conferida", "false", "" + misto.review().reconciled())
+    conferirContem("P9-03 a resposta avisa", "imagem", falar(token, "Fatura enviada", misto.documentId()).reply())
+
+    var linhas = listOf("Extrato sintetico 01/11/2026 a 30/11/2026", "03/11 Supermercado Sendas 150,00",
+        "04/11 Cinema Entradas 40,00", "Livraria Pagina Nova 40,00", "Cinema Exemplo 05/11 12,50 D", "Pagina 1 de 2")
+    var envio = lerPdf(token, pdfDeLinhas(linhas, "linhas"), "linhas.pdf")
+    var lidos = envio.review().transactions().map((l: Lancamento) -> l.descriptionRaw()).join(", ")
+    conferirContem("P9-04 'Cinema Entradas' não some", "Cinema Entradas", lidos + " | " + avisos(envio))
+    conferirContem("P9-05 'Livraria Pagina Nova' não some", "Livraria Pagina Nova", lidos + " | " + avisos(envio))
+    conferirContem("P9-06 'Cinema Exemplo 05/11 12,50 D' gera aviso", "Cinema Exemplo", avisos(envio))
+    conferirContem("P9-07 a resposta cita a linha não lida", "linha", falar(token, "Fatura enviada", envio.documentId()).reply())
+    conferir("P9-08 cabeçalho de página continua ignorado", "false", "" + (lidos + avisos(envio)).contains("Pagina 1 de 2"))
+    fechar(antes)
+}
+
+// PNG 1x1 com assinatura, IHDR e IEND: passa na validação e precisa de OCR.
+String pngMinimo() {
+    var bytes = listOf(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130)
+    var dados = new Int[bytes.size]
+    for (var i = 0; i < bytes.size; i++) {
+        dados[i] = bytes.get(i)
+    }
+    return base64DeBytes(dados)
+}
+
+test "9. sem OCR, a resposta diz que não leu a imagem" {
+    var antes = Placar.falhou
+    var base = ambiente("BASE_URL_SEM_OCR", "")
+    if (base == "") {
+        println("PULADO P9-10 | defina BASE_URL_SEM_OCR para um servidor sem motor de OCR")
+    } else {
+        var token = novaConta("semocr")
+        var r = enviarPdf(base, token, "", "vazio.png")
+        r = chamarEm(base, "POST", "/api/documents/upload", token, corpoDeEnvio(pngMinimo(), "recibo.png", false))
+        conferir("P9-10 upload de imagem", "422", "" + r.status())
+        conferirContem("P9-11 mensagem clara no upload", "ler a imagem", r.corpo())
+        var parse = chamarEm(base, "POST", "/api/invoices/parse", token, "{\"fileBase64\":\"" + pngMinimo() + "\",\"filename\":\"recibo.png\"}")
+        conferir("P9-12 parse de imagem", "422", "" + parse.status())
+        // Depende de backend/main.kf (fora desta faixa): registrado, sem falhar.
+        println("INFO   P9-13 /api/invoices/parse respondeu: " + parse.corpo())
+    }
+    fechar(antes)
+}
+
+// ---------- 10. repetidos ----------
+
+List<String> linhasComDoisCafes(Int cafes) {
+    var linhas = listOf("Extrato sintetico 01/11/2026 a 30/11/2026", "03/11 Supermercado Sendas 150,00")
+    for (var i = 0; i < cafes; i++) {
+        linhas.add("05/11 Padaria Central 8,00")
+    }
+    return linhas
+}
+
+test "10. compras iguais ficam; a fatura baixada de novo não duplica" {
+    var antes = Placar.falhou
+    var token = novaConta("repetidas")
+    var a = lerPdf(token, pdfDeLinhas(linhasComDoisCafes(2), "download-1"), "fatura.pdf").documentId()
+    confirmarBotao("", token, a, "", "2026-11")
+    conferir("P10-01 as duas compras iguais ficam", "3 transações, 16600 centavos", gravado(token))
+    var b = lerPdf(token, pdfDeLinhas(linhasComDoisCafes(2), "download-2"), "fatura (1).pdf").documentId()
+    conferir("P10-02 bytes diferentes = documento diferente", "false", "" + (a == b))
+    var r = confirmarBotao("", token, b, "", "2026-11")
+    conferir("P10-03 não duplica", "200 3 transações, 16600 centavos", r.status() + " " + gravado(token))
+    conferirContem("P10-04 avisa a pessoa (botão)", "já", json.decode<RespostaIntencao>(r.corpo()).message())
+    conferirContem("P10-05 avisa que não gravou de novo", "não", json.decode<RespostaIntencao>(r.corpo()).message())
+    var chat = falar(token, "pode salvar", b)
+    conferir("P10-06 nem pelo chat", "3 transações, 16600 centavos", gravado(token))
+    conferirContem("P10-07 o chat avisa", "já", chat.reply())
+    var c = lerPdf(token, pdfDeLinhas(linhasComDoisCafes(3), "download-3"), "fatura (2).pdf").documentId()
+    falar(token, "pode salvar", c)
+    conferir("P10-08 a terceira compra igual entra", "4 transações, 17400 centavos", gravado(token))
+    conferir("P10-09 caixinhas com o mesmo total", "17400", "" + somaCaixinhas(caixinhas(token)))
+    fechar(antes)
+}
+
+// ---------- 11. confirmação dupla ----------
+
+List<String> itensDaExemplo(Bool invertido) {
+    var itens = listOf(itemJson("Supermercado Bom Preco", "312.45", "GROCERIES"), itemJson("Drogaria Sao Paulo", "58.70", "PHARMA"),
+        itemJson("Netflix.com", "55.90", "SUBSCRIPTIONS"), itemJson("Loja Renner 3/5", "129.90", "SHOPPING"),
+        itemJson("Restaurante Sabor Caseiro", "86.0", "FOOD"), itemJson("IOF compra internacional", "1.96", "OTHER"))
+    if (!invertido) {
+        return itens
+    }
+    var out: List<String> = listOf()
+    for (var i = itens.size - 1; i >= 0; i--) {
+        out.add(itens.get(i))
+    }
+    return out
+}
+
+test "11. /api/invoices/confirm e o chat não se duplicam" {
+    var antes = Placar.falhou
+    var token = novaConta("rota-depois")
+    var doc = lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf").documentId()
+    confirmarBotao("", token, doc, "", "2026-11")
+    var r = confirmarRota("", token, doc, itensDaExemplo(true))
+    conferir("P11-01 rota depois do chat, itens invertidos", "201 6 transações, 64491 centavos", r.status() + " " + gravado(token))
+
+    var outra = novaConta("rota-antes")
+    var doc2 = lerFatura(outra, "fatura-exemplo/fatura-exemplo-nov2026.pdf").documentId()
+    persistirPeriodo(outra, doc2)
+    var r2 = confirmarRota("", outra, doc2, itensDaExemplo(true))
+    conferir("P11-02 rota antes", "201 6 transações, 64491 centavos", r2.status() + " " + gravado(outra))
+    confirmarBotao("", outra, doc2, "", "2026-11")
+    falar(outra, "pode salvar", doc2)
+    conferir("P11-03 chat depois da rota", "6 transações, 64491 centavos", gravado(outra))
+    conferir("P11-04 datas do documento, não dia 15", "2026-11-04, 2026-11-12, 2026-11-15, 2026-11-18, 2026-11-22, 2026-11-28", datas(outra))
+
+    var tudo = novaConta("rota-pendentes")
+    var envio = lerFatura(tudo, "extrato-neon/extrato-neon-nov2026.pdf")
+    var itens: List<String> = listOf()
+    for (var l in envio.review().transactions()) {
+        var valor = l.amountMinor()
+        if (valor != null && valor > 0) {
+            itens.add(itemJson(l.descriptionRaw(), "" + centsParaTexto(valor), "OTHER"))
+        }
+    }
+    var r3 = confirmarRota("", tudo, envio.documentId(), itens)
+    conferir("P11-05 pendências, pagamentos, entradas e estornos não são gravados", "201 52324", r3.status() + " " + somaTransacoes(transacoes(tudo)))
+    fechar(antes)
+}
+
+String centsParaTexto(Long cents) {
+    var centavosDe = "" + (cents % 100)
+    if (cents % 100 < 10) {
+        centavosDe = "0" + centavosDe
+    }
+    return "" + (cents / 100) + "." + centavosDe
+}
+
+// A rota exige o período no documento; a fatura de exemplo já o traz, mas garantimos a mesma condição.
+void persistirPeriodo(String token, String doc) {
+    exigir(chamar("GET", "/api/documents/" + doc + "/review", token, ""), 200, "revisão")
+}
+
+Int disparar(String base, Int tipo, String token, String doc) {
+    var r = Resposta(0, "")
+    if (tipo == 0) {
+        r = confirmarBotao(base, token, doc, "", "2026-11")
+    } else if (tipo == 1) {
+        r = chamarEm(base, "POST", "/api/chat/message", token, "{\"message\":\"pode salvar\",\"documentId\":\"" + doc + "\"}")
+    } else {
+        r = confirmarRota(base, token, doc, itensDaExemplo(false))
+    }
+    var corpo = r.corpo().toLowerCase()
+    if (corpo.contains("sql") || corpo.contains("exception") || corpo.contains("constraint") || corpo.contains("insert into")) {
+        println("  resposta com detalhe do banco: " + r.corpo())
+        return 999
+    }
+    if (r.status() >= 400) {
+        println("  " + r.status() + " " + r.corpo())
+    }
+    return r.status()
+}
+
+test "11. confirmação simultânea não duplica nem dá erro" {
+    var antes = Placar.falhou
+    var um = ambiente("BASE_URL", "http://localhost:8000")
+    var dois = ambiente("BASE_URL_2", um)
+    if (dois == um) {
+        println("INFO   P11-10 sem BASE_URL_2: as duas confirmações vão para a mesma instância")
+    }
+    var ruins = 0
+    var erradas = 0
+    var rodadas = 12
+    for (var i = 0; i < rodadas; i++) {
+        var token = novaConta("corrida" + i)
+        var doc = lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf").documentId()
+        var tipoA = 0
+        var tipoB = 0
+        if (i % 4 == 1) { tipoB = 1 }
+        if (i % 4 == 2) { tipoA = 2; tipoB = 2 }
+        if (i % 4 == 3) { tipoA = 1; tipoB = 2 }
+        var a = spawn disparar(um, tipoA, token, doc)
+        var b = spawn disparar(dois, tipoB, token, doc)
+        var sa = await a
+        var sb = await b
+        if ((sa != 200 && sa != 201) || (sb != 200 && sb != 201)) {
+            ruins = ruins + 1
+        }
+        var estado = gravado(token) + ", caixinhas " + somaCaixinhas(caixinhas(token)) + " em " + caixinhas(token).size
+        if (estado != "6 transações, 64491 centavos, caixinhas 64491 em 6") {
+            erradas = erradas + 1
+            println("  rodada " + i + " (" + tipoA + "," + tipoB + "): " + estado)
+        }
+    }
+    conferir("P11-11 nenhuma resposta de erro", "0", "" + ruins)
+    conferir("P11-12 nunca duplica (dinheiro e caixinhas)", "0", "" + erradas)
+    var token = novaConta("corrida-download")
+    var a = lerPdf(token, pdfDeLinhas(linhasComDoisCafes(2), "corrida-1"), "a.pdf").documentId()
+    var b = lerPdf(token, pdfDeLinhas(linhasComDoisCafes(2), "corrida-2"), "b.pdf").documentId()
+    var x = spawn disparar(um, 0, token, a)
+    var y = spawn disparar(dois, 0, token, b)
+    var sx = await x
+    var sy = await y
+    conferir("P11-13 dois downloads da mesma fatura ao mesmo tempo", "200 200 3 transações, 16600 centavos", sx + " " + sy + " " + gravado(token))
+    fechar(antes)
+}
+
+// ---------- 12. descompressão ----------
+
+// Fluxo zlib com um bloco de Huffman fixo: um caractere e "repetições" de 258 cópias dele.
+class Bits {
+    String saida = ""
+    Int acumulado = 0
+    Int quantos = 0
+
+    void bit(Int b) {
+        this.acumulado = this.acumulado | (b << this.quantos)
+        this.quantos = this.quantos + 1
+        if (this.quantos == 8) {
+            this.saida += String.valueOf(this.acumulado as Char)
+            this.acumulado = 0
+            this.quantos = 0
+        }
+    }
+
+    // Códigos de Huffman vão do bit mais significativo para o menos.
+    void codigo(Int valor, Int largura) {
+        for (var i = largura - 1; i >= 0; i--) {
+            bit((valor >> i) & 1)
+        }
+    }
+}
+
+String comprimidoDe(Int repeticoes) {
+    var b = Bits()
+    b.bit(1)
+    b.bit(1)
+    b.bit(0)
+    b.codigo(48 + 32, 8)
+    for (var i = 0; i < repeticoes; i++) {
+        b.codigo(197, 8)
+        b.codigo(0, 5)
+    }
+    b.codigo(0, 7)
+    for (var i = 0; i < 7; i++) {
+        b.bit(0)
+    }
+    return String.valueOf(120 as Char) + String.valueOf(156 as Char) + b.saida
+}
+
+test "12. teto total na descompressão do PDF" {
+    var antes = Placar.falhou
+    var token = novaConta("bomba")
+    var comprimido = comprimidoDe(12000)
+    var bomba = "<< /Filter /FlateDecode /Length " + comprimido.length + " >>\nstream\n" + comprimido + "\nendstream"
+    var pdf = pdfDeObjetos(listOf("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 >>",
+        stream(conteudoDeLinhas(listOf("03/11/2026 Supermercado Sendas 150,00"))), bomba, bomba, bomba))
+    println("  PDF de " + pdf.length + " bytes; expande cerca de 9 MB")
+    var r = enviarPdf("", token, pdf, "bomba.pdf")
+    conferir("P12-01 recusado", "400", "" + r.status())
+    conferirContem("P12-02 erro claro", "limite total", r.corpo())
+    var parse = chamar("POST", "/api/invoices/parse", token, "{\"fileBase64\":\"" + base64DoTexto(pdf) + "\",\"filename\":\"bomba.pdf\"}")
+    conferir("P12-03 parse também recusa", "400", "" + parse.status())
+    conferir("P12-04 nada gravado", "0 transações, 0 centavos", gravado(token))
+    var pequeno = comprimidoDe(2000)
+    var normal = pdfDeObjetos(listOf("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 >>",
+        stream(conteudoDeLinhas(listOf("03/11/2026 Supermercado Sendas 150,00"))),
+        "<< /Filter /FlateDecode /Length " + pequeno.length + " >>\nstream\n" + pequeno + "\nendstream"))
+    conferir("P12-05 PDF abaixo do teto continua lido", "200", "" + enviarPdf("", token, normal, "ok.pdf").status())
+    fechar(antes)
+}
+
+// ---------- 13b. caixinha Combustível ----------
+
+test "13b. AGY-11: combustível oferece criar Combustível ou usar Carro" {
+    var antes = Placar.falhou
+    var token = novaConta("combustivel")
+    var fala = falar(token, "gastei 100 reais em combustível", "")
+    var opcoes = "sem pergunta"
+    var cartao = fala.interaction()
+    if (cartao != null) {
+        opcoes = cartao.options().map((o: Opcao) -> o.label()).join(", ")
+    }
+    conferir("P13-01 opções", "Criar caixinha Combustível, Usar Carro", opcoes)
+    falar(token, "Criar caixinha Combustível", "")
+    conferir("P13-02 o botão cria Combustível", "Combustível=10000", caixinhas(token).map((c: Caixinha) -> c.categoryName() + "=" + centavos(c.currentSpent())).join(", "))
+    var outra = novaConta("usar-carro")
+    falar(outra, "gastei 50 reais em combustível", "")
+    falar(outra, "Usar Carro", "")
+    conferir("P13-03 'Usar Carro' usa Carro", "Carro=5000", caixinhas(outra).map((c: Caixinha) -> c.categoryName() + "=" + centavos(c.currentSpent())).join(", "))
+    fechar(antes)
+}
+
+// ---------- E. AGY-13, 14, 15 ----------
+
+test "E. AGY-13, AGY-14 e AGY-15" {
+    var antes = Placar.falhou
+    var token = novaConta("menores")
+    var doc = lerFatura(token, "fatura-nubank/fatura-nubank-jan2026.pdf").documentId()
+    var inicial = falar(token, "Fatura enviada", doc)
+    conferir("PE-01 sem emoji", "false", "" + inicial.reply().contains("\uD83D\uDC99"))
+    var venc = falar(token, "qual o vencimento dessa fatura?", "")
+    conferir("PE-02 responde que não tem", "Não tenho essa informação.", venc.reply())
+    var cartao = venc.interaction()
+    var tipo = "sem cartão"
+    var acoes = ""
+    var alvo = ""
+    if (cartao != null) {
+        tipo = cartao.type()
+        acoes = cartao.options().map((o: Opcao) -> o.id()).join(",")
+        alvo = "" + cartao.documentId()
+    }
+    conferir("PE-03 o cartão da fatura continua", "INVOICE_ACTIONS opt_understand_expenses,opt_organize_caixinhas,opt_view_expenses,opt_review_movements " + doc, tipo + " " + acoes + " " + alvo)
+    var previa = falar(token, "Organizar meus gastos", doc)
+    var linhas = 0
+    var c2 = previa.interaction()
+    if (c2 != null) {
+        linhas = c2.items().size
+    }
+    var s = resumoDoUltimo(token)
+    conferir("PE-04 contagem de despesas igual à da prévia", "" + linhas, "" + (s.expenseCount() + s.creditOperationCount()))
+    confirmarBotao("", token, doc, "", "2026-01")
+    conferir("PE-05 depois de confirmar, sem cartão de revisão", "true", "" + (falar(token, "qual o vencimento dessa fatura?", "").interaction() == null))
+    fechar(antes)
+}
+
+Resumo resumoDoUltimo(String token) {
+    return json.decode<UltimoDocumento>(exigir(chamar("GET", "/api/documents/latest", token, ""), 200, "último documento")).summary()
+}
+
+test "resumo" {
+    resumoFinal()
+}

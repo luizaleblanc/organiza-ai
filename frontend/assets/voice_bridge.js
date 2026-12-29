@@ -23,6 +23,24 @@
   // documentId e source anexados (uma vez) na próxima mensagem do chat.
   let chatDocumentIdOnce = "";
   let chatSourceOnce = null;
+  let accountGeneration = 0;
+
+  function resetBridgeAccount() {
+    accountGeneration++;
+    authorization = "";
+    uploadingInvoice = false;
+    lastUploadKey = "";
+    lastUploadTime = 0;
+    chatDocumentIdOnce = "";
+    chatSourceOnce = null;
+    speakNextReply = false;
+    spokenReplies.clear();
+    if (recognition) recognition.abort();
+    recognition = null;
+    listening = false;
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    showWaiting("");
+  }
 
   const nativeFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
@@ -31,8 +49,8 @@
       try {
         const header = new Headers(options.headers).get("Authorization");
         if (header && header !== authorization) {
+          resetBridgeAccount();
           authorization = header;
-          chatDocumentIdOnce = "";
         }
       } catch (_) {}
     }
@@ -41,8 +59,7 @@
     const method = String(options.method || "GET").toUpperCase();
 
     if (method === "POST" && (url.endsWith("/api/auth/login") || url.endsWith("/api/auth/register"))) {
-      authorization = "";
-      chatDocumentIdOnce = "";
+      resetBridgeAccount();
     }
 
     if (method === "POST" && url.endsWith("/api/chat/message") && typeof options.body === "string" &&
@@ -205,6 +222,15 @@
 
   // Lê em voz alta a resposta de uma pergunta feita por voz.
   function readNewAssistantReplies() {
+    if (document.getElementById("login-form") || document.getElementById("btn-login")) {
+      if (authorization || uploadingInvoice || lastUploadKey || chatSourceOnce || speakNextReply || spokenReplies.size) resetBridgeAccount();
+      const loginButton = document.getElementById("btn-login");
+      if (loginButton && sessionStorage.getItem("organiza-upload-401") === "1") {
+        sessionStorage.removeItem("organiza-upload-401");
+        loginButton.click();
+      }
+      return;
+    }
     document.querySelectorAll('[id^="chat-assistant-msg-"]').forEach((reply) => {
       const text = reply.textContent.trim();
       if (!text || spokenReplies.has(text)) return;
@@ -249,7 +275,7 @@
   const HTTP_ERRORS = {
     402: "Você atingiu o limite de mensagens deste mês.",
     408: "A leitura do arquivo demorou demais. Tente uma imagem menor ou mais nítida.",
-    413: "O arquivo deve ter no máximo 10 MB.",
+    413: "O arquivo deve ter no máximo 3 MB para conseguir ser enviado. Escolha uma versão menor.",
     422: NOT_AN_INVOICE,
     503: "O serviço está indisponível no momento. Tente novamente em instantes."
   };
@@ -265,12 +291,14 @@
       setAttachmentStatus("Esse formato de arquivo ainda não é aceito por aqui. Envie sua fatura ou extrato em PDF, PNG, JPEG ou DOCX, ou me conte seus gastos por texto ou por voz.", "error");
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
+    if (file.size > 3 * 1024 * 1024) {
       setAttachmentStatus(HTTP_ERRORS[413], "error");
       return;
     }
 
     uploadingInvoice = true;
+    const uploadAccount = authorization;
+    const uploadGeneration = accountGeneration;
     lastUploadKey = uploadKey;
     lastUploadTime = now;
     chatDocumentIdOnce = "";
@@ -289,13 +317,28 @@
 
     try {
       const fileBase64 = await fileAsBase64(file);
+      if (uploadGeneration !== accountGeneration || uploadAccount !== authorization) return;
       const response = await nativeFetch("/api/invoices/parse", {
         method: "POST",
         headers: { "Authorization": authorization, "Content-Type": "application/json" },
         body: JSON.stringify({ fileBase64, filename: file.name })
       });
       const payload = await response.json().catch(() => ({}));
+      if (uploadGeneration !== accountGeneration || uploadAccount !== authorization) return;
       showWaiting("");
+
+      if (response.status === 401) {
+        resetBridgeAccount();
+        sessionStorage.setItem("organiza-upload-401", "1");
+        window.location.reload();
+        return;
+      }
+
+      if (response.status === 422 && payload.code === "OCR_UNAVAILABLE") {
+        restoreDraft();
+        setAttachmentStatus(String(payload.error || "Não foi possível ler o texto da imagem. Nada foi gravado."), "error");
+        return;
+      }
 
       if (HTTP_ERRORS[response.status]) {
         restoreDraft();
@@ -325,11 +368,12 @@
       chatDocumentIdOnce = payload.documentId ? String(payload.documentId) : "";
       submitChat(`Fatura ${file.name} enviada: ${countText}. Analise o documento.`);
     } catch (error) {
+      if (uploadGeneration !== accountGeneration || uploadAccount !== authorization) return;
       showWaiting("");
       restoreDraft();
       setAttachmentStatus((error && error.message) || "Não foi possível analisar a fatura.", "error");
     } finally {
-      uploadingInvoice = false;
+      if (uploadGeneration === accountGeneration) uploadingInvoice = false;
     }
   }
 

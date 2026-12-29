@@ -112,14 +112,27 @@ submitSignup(Window w, Input firstField, Input lastField, Input ageField, Input 
     AppState.formError = ""
     SignupForm.busy = true
     mountScreen(w)
+    val regFirst = SignupForm.firstName
+    val regLast = SignupForm.lastName
+    val regEmail = SignupForm.email
+    val regPassword = SignupForm.password
+    val regAge = SignupForm.age
+    val regConfirm = SignupForm.confirm
     try {
         clearAllAccountState()
-        register(SignupForm.firstName, SignupForm.lastName, ageVal, SignupForm.email, SignupForm.password)
+        SignupForm.busy = true
+        register(regFirst, regLast, ageVal, regEmail, regPassword)
         clearSignupForm()
         resetOnboardingState()
         navigateTo(w, "onb_salary")
     } catch (String e) {
         SessionState.token = ""
+        SignupForm.firstName = regFirst
+        SignupForm.lastName = regLast
+        SignupForm.age = regAge
+        SignupForm.email = regEmail
+        SignupForm.password = regPassword
+        SignupForm.confirm = regConfirm
         SignupForm.busy = false
         AppState.formError = e
         mountScreen(w)

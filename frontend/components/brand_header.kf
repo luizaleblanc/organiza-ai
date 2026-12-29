@@ -5,10 +5,10 @@ import core.theme
 import core.app_state
 import core.navigation
 
-// O modo inicial e Mobile. Este controle permite alternar o layout KOF UI
-// quando a pessoa estiver usando uma tela maior ou quiser comparar os modos.
+// O backend entrega Desktop no computador e Mobile no celular (User-Agent). Este controle alterna
+// os modos e so aparece em /dev.
 class ViewportDev {
-    static Bool enabled = true
+    static Bool enabled = false
 }
 
 // =============================================================================

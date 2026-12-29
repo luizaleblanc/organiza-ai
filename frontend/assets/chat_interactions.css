@@ -110,15 +110,13 @@
   #dash-chart-preferences-panel { justify-content: stretch !important; }
   #dash-chart-preferences-panel > button { flex: 1 1 100% !important; }
 
-  /* Calendário: texto dos dias sempre na horizontal. As 7 colunas mantêm
-     largura mínima legível e o cartão rola na horizontal se faltar espaço
-     (a página em si nunca rola de lado). */
-  #card-spending-calendar { padding: 16px 12px !important; gap: 12px !important; overflow-x: auto !important; }
+  /* Calendário: as 7 colunas cabem na tela, para o dia de hoje nunca ficar escondido. */
+  #card-spending-calendar { padding: 16px 12px !important; gap: 12px !important; overflow-x: hidden !important; }
   #card-spending-calendar > :nth-child(2), #spending-calendar-grid {
-    min-width: 476px !important; gap: 4px !important;
+    min-width: 0 !important; gap: 4px !important;
   }
   [id^="calendar-day-"]:not([id^="calendar-day-number-"]):not([id^="calendar-day-forecast-"]) {
-    min-height: 56px !important; padding: 6px !important; gap: 4px !important;
+    min-height: 52px !important; padding: 5px 2px !important; gap: 4px !important; align-items: center !important;
   }
   [id^="calendar-day-forecast-"] { font-size: 0.625rem !important; }
   [id^="calendar-weekday-"] { font-size: 0.625rem !important; letter-spacing: 0 !important; }

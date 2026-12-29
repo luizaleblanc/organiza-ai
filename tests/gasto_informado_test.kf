@@ -1,0 +1,100 @@
+import apoio.Cliente
+
+// Gasto do mês informado no onboarding entra no pulso diário, sem contar duas vezes o que for lançado depois.
+// Uso, na raiz do repositório e com o servidor no ar:
+//   BASE_URL=http://localhost:8000 kof test tests/gasto_informado_test.kf
+
+record Inicio(Double totalSpent, Double priorSpent, Double pulse, Int daysRemaining)
+record Pulso(Double pulse, Double totalSpent, Int daysRemaining)
+
+Resposta onboarding(String token, String gasto) {
+    return chamar("POST", "/api/users/onboarding", token, "{\"salary\":3000.0,\"incomeType\":\"FIXED\",\"hasDebt\":false,\"debtAmount\":0.0" + gasto + "}")
+}
+
+Inicio inicio(String token) {
+    return json.decode<Inicio>(exigir(chamar("GET", "/api/dashboard?period=month", token, ""), 200, "início"))
+}
+
+Pulso pulso(String token) {
+    return json.decode<Pulso>(exigir(chamar("GET", "/api/budgets/daily-pulse", token, ""), 200, "pulso"))
+}
+
+// Valor por dia esperado, em centavos, para o saldo restante em reais.
+String porDia(Double saldo, Int dias) {
+    return "" + centavos(math.roundTo(saldo / (dias * 1.0), 2))
+}
+
+test "G: gasto informado reduz o valor por dia" {
+    var antes = Placar.falhou
+    var token = novaConta("gasto")
+    var p = pulso(token)
+    conferir("G1 sem informar, salário inteiro", porDia(3000.0, p.daysRemaining()), "" + centavos(p.pulse()))
+    exigir(onboarding(token, ",\"alreadySpent\":1200.5"), 200, "onboarding com gasto")
+    p = pulso(token)
+    conferir("G2 desconta o informado", porDia(1799.5, p.daysRemaining()), "" + centavos(p.pulse()))
+    var i = inicio(token)
+    conferir("G3 início igual ao pulso", "" + centavos(p.pulse()) + "|0|120050", "" + centavos(i.pulse()) + "|" + centavos(i.totalSpent()) + "|" + centavos(i.priorSpent()))
+    conversar(token, "gastei 50 no mercado", "")
+    p = pulso(token)
+    conferir("G4 gasto novo soma ao informado", "125050|" + porDia(1749.5, p.daysRemaining()), "" + centavos(p.totalSpent()) + "|" + centavos(p.pulse()))
+    exigir(onboarding(token, ""), 200, "onboarding sem o campo")
+    conferir("G5 campo ausente não apaga", "125050", "" + centavos(pulso(token).totalSpent()))
+    fechar(antes)
+}
+
+test "G: lançamento de dia anterior não conta duas vezes" {
+    var antes = Placar.falhou
+    var token = novaConta("gasto-antes")
+    // Lançado antes do aviso = mesmo caso de uma compra da fatura com data anterior.
+    conversar(token, "gastei 300 no mercado", "")
+    time.sleep(1500)
+    exigir(onboarding(token, ",\"alreadySpent\":1000"), 200, "onboarding com gasto")
+    var i = inicio(token)
+    conferir("G6 parte já lançada abate do informado", "30000|70000", "" + centavos(i.totalSpent()) + "|" + centavos(i.priorSpent()))
+    conferir("G7 total do mês é o informado", "100000", "" + centavos(pulso(token).totalSpent()))
+    exigir(onboarding(token, ",\"alreadySpent\":200"), 200, "onboarding com gasto menor")
+    conferir("G8 lançado maior que o informado prevalece", "30000", "" + centavos(pulso(token).totalSpent()))
+    fechar(antes)
+}
+
+test "G: limites do gasto informado" {
+    var antes = Placar.falhou
+    var token = novaConta("gasto-limite")
+    conferir("G9 negativo", "400", "" + onboarding(token, ",\"alreadySpent\":-5").status())
+    conferir("G10 texto", "400", "" + onboarding(token, ",\"alreadySpent\":\"abc\"").status())
+    conferir("G11 acima do limite", "400", "" + onboarding(token, ",\"alreadySpent\":1000001").status())
+    conferir("G12 recusado não grava", "0", "" + centavos(pulso(token).totalSpent()))
+    exigir(onboarding(token, ",\"alreadySpent\":3500"), 200, "gasto acima do salário")
+    conferir("G13 acima do salário zera o valor por dia", "0", "" + centavos(pulso(token).pulse()))
+    exigir(chamar("POST", "/api/users/me/reset-onboarding", token, "{}"), 200, "limpar tudo")
+    conferir("G14 limpar tudo apaga o informado", "0", "" + centavos(pulso(token).totalSpent()))
+    fechar(antes)
+}
+
+record Reserva(Double accumulated)
+record InicioReserva(Reserva reserve)
+record Pote(String categoryName, Double limitAmount)
+
+String reserva(String token) {
+    var r = json.decode<InicioReserva>(exigir(chamar("GET", "/api/dashboard?period=month", token, ""), 200, "reserva"))
+    var saida = "" + centavos(r.reserve().accumulated())
+    for (var p in json.decode<List<Pote>>(exigir(chamar("GET", "/api/envelopes", token, ""), 200, "caixinhas"))) {
+        saida += "|" + p.categoryName() + "=" + centavos(p.limitAmount())
+    }
+    return saida
+}
+
+test "G: refazer o onboarding troca a poupança e mantém os gastos" {
+    var antes = Placar.falhou
+    var token = novaConta("refazer")
+    exigir(chamar("POST", "/api/users/me/initial-savings", token, "{\"amount\":1300}"), 200, "poupança")
+    conferir("G15 poupança inicial", "130000|Reserva acumulada=130000", reserva(token))
+    conversar(token, "gastei 50 no mercado", "")
+    var gastosAntes = transacoes(token).size
+    exigir(onboarding(token, ",\"alreadySpent\":400"), 200, "refazer")
+    exigir(chamar("POST", "/api/users/me/initial-savings", token, "{\"amount\":1500}"), 200, "poupança de novo")
+    conferirContem("G16 troca em vez de somar", "150000|Reserva acumulada=150000", reserva(token))
+    conferir("G17 gastos mantidos", "" + gastosAntes, "" + transacoes(token).size)
+    fechar(antes)
+    resumoFinal()
+}

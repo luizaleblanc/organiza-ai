@@ -1,6 +1,6 @@
 # Design System do Organiza AI (MVP 1)
 
-Este documento descreve o design system do app. Ele reproduz os três artefatos e diz qual valor o app usa quando eles discordam. O MVP 1 tem só o tema escuro.
+Este documento descreve o design system do app. Ele reproduz os três artefatos e diz qual valor o app usa quando eles discordam. O MVP 1 oferece tema claro e escuro.
 
 | Artefato | Link |
 |---|---|
@@ -197,4 +197,4 @@ Os checkboxes reutilizam indicadores KOF UI `20x20` (`border-radius: 6`, icone `
 
 ## 10. Graficos de Gastos Calculados
 
-O Dashboard e seus graficos sao montados em `frontend/screens/dashboard_screen.kf` com componentes KOF UI (`View`, `Row`, `Column`, `Button` e `Canvas`). A personalizacao dos graficos fica no header quando o periodo Ano esta ativo. Use os tokens de `frontend/core/theme.kf`, incluindo variantes claro/escuro das secoes 2 e 8; nao criar controles de dashboard em HTML ou folhas de estilo paralelas.
+O Dashboard e seus graficos sao montados em `frontend/screens/dashboard_screen.kf` com componentes KOF UI (`View`, `Row`, `Column`, `Button` e `Canvas`). A aba Ano tem seletor dos anos presentes em `availableMonths`; Mes e Semana mostram valores da API quando ha gastos confirmados e identificam a previa quando nao ha. Use os tokens de `frontend/core/theme.kf`, incluindo variantes claro/escuro das secoes 2 e 8; nao criar controles de dashboard em HTML ou folhas de estilo paralelas.

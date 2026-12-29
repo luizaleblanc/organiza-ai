@@ -1,6 +1,6 @@
 # Estado do projeto
 
-> Atualizado em 20/12/2026. Tarefas em aberto ficam nas [issues do GitHub](https://github.com/luizaleblanc/organiza-ai/issues).
+> Atualizado em 29/12/2026. Tarefas em aberto ficam nas [issues do GitHub](https://github.com/luizaleblanc/organiza-ai/issues).
 
 ## Resumo
 
@@ -11,7 +11,7 @@ O MVP 1 está em homologação e em produção em <https://organiza-ai-5qzv.onre
 | Autenticação, recuperação de senha e onboarding | Concluída |
 | Dashboard, caixinhas, notificações e configurações | Concluída |
 | Chat, voz pelo navegador e leitura de faturas | Concluída |
-| Persistência em MySQL | Em produção desde 12/10/2026 |
+| Persistência em TiDB Cloud | Configuração atual; testes desta rodada em TiDB 8.5.2 local, sem teste declarado na nuvem |
 | Homologação completa e benchmarks | Parcial ([#39](https://github.com/luizaleblanc/organiza-ai/issues/39)) |
 | Capturas de tela no README | Pendente ([#40](https://github.com/luizaleblanc/organiza-ai/issues/40)) |
 | Kakeibo agendado | Pendente |

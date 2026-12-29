@@ -139,10 +139,9 @@ test "B: a data dita é a data gravada" {
 
     var amanha = time.addDays(hoje, 1)
     if (amanha.substring(0, 4) == hoje.substring(0, 4)) {
-        var anoAnterior = "" + (hoje.substring(0, 4).toInt() - 1) + amanha.substring(4)
         token = novaConta("data")
         conversar(token, "gastei 45 no uber em " + diaMes(amanha), "")
-        conferir("B-06 dd/mm que cairia no futuro é do ano anterior", anoAnterior + "; ", datas(token))
+        conferir("B-06 dd/mm no futuro sem ano pergunta e não salva", "nada gravado", gravado(token))
     }
 
     token = novaConta("data")

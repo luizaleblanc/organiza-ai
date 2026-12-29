@@ -24,8 +24,7 @@ import components.nav_bar
 // limite = parseMoney, grupo = cards de escolha com os buckets reais do
 // modelo (GET /api/budgets/balance) -> POST /api/envelopes. Erros 400/409 do
 // servidor aparecem dentro do formulário, que mantém tudo o que foi digitado.
-// Edição: o limite muda em todas; o nome só nas livres (as de categoria são
-// automáticas: rótulo fixo). Rótulo no card: envelopeLabel (format.kf).
+// Edição: nome e limite mudam em todas as caixinhas. Rótulo no card: envelopeLabel (format.kf).
 // "Excluir" pede confirmação no próprio card -> DELETE /api/envelopes/:id.
 // =============================================================================
 
@@ -186,7 +185,7 @@ View envelopeCard(Window w, EnvelopeItem e) {
         var editBtn = Button("Editar", () -> {
             EnvState.editingId = id
             EnvState.editingName = e.categoryName()
-            EnvState.editingNameDraft = envelopeLabel(e.categoryName())
+            EnvState.editingNameDraft = e.categoryName()
             EnvState.editingLimit = String.valueOf(e.limitAmount())
             EnvState.confirmDelete = ""
             EnvState.formError = ""
@@ -306,9 +305,6 @@ submitEnvelopeEdit(Window w, Input nameField, Input limit) {
     EnvState.editingLimit = limit.text()
     EnvState.editingNameDraft = nameField.text()
     var newName = EnvState.editingNameDraft.trim()
-    if (newName == "") {
-        newName = EnvState.editingName
-    }
     val nameErr = envelopeNameError(newName)
     if (nameErr != "") {
         EnvState.formError = nameErr
@@ -720,7 +716,7 @@ Style envActionsCss()        = Style("display: flex; flex-direction: row; flex-w
 Style envActionsMobileCss()  = Style("display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8; width: 100%; min-width: 0")
 Style envEditCss()           = themed(Style("outline: none; background: rgba(37,99,235,.1); color: #2563EB; border: 1px solid rgba(37,99,235,.7); border-radius: 8; padding: 8px 14px; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: rgba(0,212,255,.1); color: #00D4FF; border: 1px solid rgba(0,212,255,.7); border-radius: 8; padding: 8px 14px; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envEditMobileCss()     = themed(Style("outline: none; background: rgba(37,99,235,.1); color: #2563EB; border: 1px solid rgba(37,99,235,.7); border-radius: 8; padding: 8px 14px; min-height: 44; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex: 1 1 104px; min-width: 104; box-sizing: border-box; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: rgba(0,212,255,.1); color: #00D4FF; border: 1px solid rgba(0,212,255,.7); border-radius: 8; padding: 8px 14px; min-height: 44; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex: 1 1 104px; min-width: 104; box-sizing: border-box; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style envDeleteCss()         = themed(Style("outline: none; background: rgba(230,57,70,.08); color: #E63946; border: 1px solid #E63946; border-radius: 8; padding: 8px 14px; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: rgba(255,74,110,.1); color: #FF4A6E; border: 1px solid rgba(255,74,110,.65); border-radius: 8; padding: 8px 14px; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style envDeleteCss()         = themed(Style("outline: none; background: rgba(230,57,70,.08); color: #1A1D2E; border: 1px solid #E63946; border-radius: 8; padding: 8px 14px; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: rgba(255,74,110,.1); color: #FF4A6E; border: 1px solid rgba(255,74,110,.65); border-radius: 8; padding: 8px 14px; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envDeleteMobileCss()  = themed(Style("outline: none; background: rgba(230,57,70,.08); color: #E63946; border: 1px solid #E63946; border-radius: 8; padding: 8px 14px; min-height: 44; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex: 1 1 104px; min-width: 104; box-sizing: border-box; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: rgba(255,74,110,.1); color: #FF4A6E; border: 1px solid rgba(255,74,110,.65); border-radius: 8; padding: 8px 14px; min-height: 44; font-size: 0.875rem; font-weight: 700; cursor: pointer; flex: 1 1 104px; min-width: 104; box-sizing: border-box; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envNewButtonCss()      = themed(Style("outline: none; display: flex; align-items: center; justify-content: center; height: 44; padding: 0 18px; box-sizing: border-box; border: none; border-radius: 10; background: linear-gradient(90deg, #2563EB, #1D4ED8); cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; display: flex; align-items: center; justify-content: center; height: 44; padding: 0 18px; box-sizing: border-box; border: none; border-radius: 10; background: linear-gradient(90deg, #00D4FF, #0066FF); cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style envNewButtonMobileCss() = themed(Style("outline: none; display: flex; align-items: center; justify-content: center; height: 44; min-height: 44; padding: 0 14px; box-sizing: border-box; border: none; border-radius: 10; background: #2563EB; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; display: flex; align-items: center; justify-content: center; height: 44; min-height: 44; padding: 0 14px; box-sizing: border-box; border: none; border-radius: 10; background: #00D4FF; cursor: pointer; flex-shrink: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))

@@ -54,15 +54,11 @@ resetNewEnvelopeForm() {
 
 String msgEnvelopeName() = "Dê um nome de até 40 caracteres para a caixinha."
 String msgEnvelopeDuplicate() = "Você já tem uma caixinha com esse nome."
-String msgEnvelopeAuto() = "Esta caixinha é automática e não pode ser renomeada."
 
 // Mensagens do backend para nome de caixinha (400/409); o resto cai em apiErrorMessage (auth_api.kf).
 String envelopeErrorMessage(String body) {
     if (body.contains("já tem uma caixinha")) {
         return msgEnvelopeDuplicate()
-    }
-    if (body.contains("automática")) {
-        return msgEnvelopeAuto()
     }
     if (body.contains("nome de até 40")) {
         return msgEnvelopeName()
@@ -221,7 +217,7 @@ deleteEnvelope(String id) {
     }
 }
 
-// PUT /api/envelopes/:id. Renomeia só caixinhas livres (categoria = 400 "automática"); o backend mantém o resto.
+// PUT /api/envelopes/:id. Nome e limite são editáveis em qualquer caixinha.
 updateEnvelope(String id, String name, Double limit) {
     var body = ""
     try {

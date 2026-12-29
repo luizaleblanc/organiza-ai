@@ -9,6 +9,7 @@ import core.format
 import components.form_widgets
 import components.topbar
 import components.icons
+import screens.onb_result_screen
 
 // =============================================================================
 // Tela 13 Configurações + modal "Rever meu salário" (Batch 3, F5; fidelidade Desktop + Mobile)
@@ -49,10 +50,13 @@ Style setBtnCss()           = themed(Style("outline: none; background: transpare
 Style setBtnOffCss()        = themed(Style("background: #FFFFFF; color: #6B7280; border: 1px solid rgba(0,0,0,.06); border-radius: 8; padding: 8px 16px; font-size: 0.875rem; font-weight: 600; cursor: not-allowed; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("background: #12162A; color: #4A5578; border: 1px solid rgba(255,255,255,.06); border-radius: 8; padding: 8px 16px; font-size: 0.875rem; font-weight: 600; cursor: not-allowed; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style setBtnGhostCss()      = themed(Style("outline: none; background: transparent; color: #6B7280; border: 1px solid #E5E7EB; border-radius: 8; padding: 8px 16px; font-size: 0.875rem; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: transparent; color: #7B8EAD; border: 1px solid rgba(255,255,255,.1); border-radius: 8; padding: 8px 16px; font-size: 0.875rem; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style setLogoutCss()        = themed(Style("outline: none; background: transparent; color: #E63946; border: 1px solid #E63946; border-radius: 8; padding: 10px 16px; font-size: 0.875rem; font-weight: 600; cursor: pointer; align-self: flex-start; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: transparent; color: #FF4A6E; border: 1px solid #FF4A6E; border-radius: 8; padding: 10px 16px; font-size: 0.875rem; font-weight: 600; cursor: pointer; align-self: flex-start; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+// Mesma altura do "Sair", ao lado dele.
+Style setRedoCss()          = themed(Style("outline: none; background: transparent; color: #2563EB; border: 1px solid #2563EB; border-radius: 8; padding: 10px 16px; font-size: 0.875rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("outline: none; background: transparent; color: #00D4FF; border: 1px solid #00D4FF; border-radius: 8; padding: 10px 16px; font-size: 0.875rem; font-weight: 600; cursor: pointer; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style setExitRowCss()       = Style("display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12; width: 100%")
 Style setCheckCss()         = themed(Style("color: #1A1D2E; font-size: 0.8125rem; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #F0F0F0; font-size: 0.8125rem; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style setCheckRowCss()      = Style("display: flex; flex-direction: row; align-items: flex-start; gap: 8; width: 100%")
 Style setChecksCss()        = Style("display: flex; flex-direction: column; gap: 8")
-Style setPlanCss()          = themed(Style("display: flex; flex-direction: column; gap: 4; padding: 12; background: #E5E7EB; border-radius: 8"), Style("display: flex; flex-direction: column; gap: 4; padding: 12; background: #1A1F3A; border-radius: 8"))
+Style setPlanCss()          = themed(Style("display: flex; flex-direction: column; gap: 4; padding: 12; background: #F1F3F9; border-radius: 8"), Style("display: flex; flex-direction: column; gap: 4; padding: 12; background: #1A1F3A; border-radius: 8"))
 Style setModalBoxCss()      = themed(Style("display: flex; flex-direction: column; gap: 16; width: 90%; max-width: 440; padding: 24; box-sizing: border-box; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 12"), Style("display: flex; flex-direction: column; gap: 16; width: 90%; max-width: 440; padding: 24; box-sizing: border-box; background: #12162A; border: 1px solid rgba(255,255,255,.1); border-radius: 12"))
 Style setModalOverlayCss()  = Style("position: fixed; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.65); z-index: 50")
 Style setExampleCss()       = themed(Style("display: flex; flex-direction: column; gap: 4; padding: 12; background: rgba(37,99,235,.08); border: 1px solid rgba(37,99,235,.2); border-radius: 8"), Style("display: flex; flex-direction: column; gap: 4; padding: 12; background: rgba(0,212,255,.08); border: 1px solid rgba(0,212,255,.2); border-radius: 8"))
@@ -325,6 +329,14 @@ openPasswordReset(Window w) {
     navigateTo(w, "login")
 }
 
+// Volta às perguntas do começo. Só troca as respostas ao concluir: gastos, faturas, caixinhas e conversas ficam.
+redoOnboarding(Window w) {
+    resetOnboardingState()
+    clearResultState()
+    AppState.formError = ""
+    navigateTo(w, "onb_salary")
+}
+
 View settingsScreen(Window w) {
     if (!SettingsState.loaded) {
         val token = SessionState.token
@@ -404,6 +416,11 @@ View settingsScreen(Window w) {
     })
     logout.setId("btn-logout")
     logout.setStyle(setLogoutCss())
+    var redo = Button("Refazer onboarding", () -> redoOnboarding(w))
+    redo.setId("btn-redo-onboarding")
+    redo.setStyle(setRedoCss())
+    var exitRow = Row(listOf(logout, redo))
+    exitRow.setStyle(setExitRowCss())
 
     List<View> bodyItems = listOf()
     if (SettingsState.error != "") {
@@ -422,7 +439,7 @@ View settingsScreen(Window w) {
     bodyItems.add(invoice)
     bodyItems.add(integrations)
     bodyItems.add(account)
-    bodyItems.add(logout)
+    bodyItems.add(exitRow)
 
     var content = Column(bodyItems)
     if (AppState.isDesktop) {

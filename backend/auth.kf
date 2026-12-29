@@ -2,6 +2,9 @@
 // Autenticação e Autorização JWT unificada do Monólito KofLith
 // Filosofia KOF: "Menos segregação, mais intenção" -- sem isolamento artificial de pacotes.
 
+import java.text.Normalizer
+import java.text.Normalizer$Form
+
 record AuthClaims(String sub, String iss, String aud)
 
 // Configuracao do JWT (kof.config: a chave "jwt.secret" le a variavel KOF_JWT_SECRET,
@@ -52,11 +55,7 @@ String unknownUserHash() {
 }
 
 // Devolve o usuario somente se a senha confere; sempre executa um passwords.verify.
-// Em ambiente local/QA, garante o provisionamento e sincronizacao da senha de luizaa.fq@gmail.com.
 UserEntity? authenticateUser(String email, String password) {
-    if (!isProduction() && email == qaOwnerEmail()) {
-        return ensureOwnerUser(password)
-    }
     var user = findUserByEmail(email)
     if (user == null) {
         passwords.verify(password, unknownUserHash())
@@ -106,3 +105,9 @@ String currentUserId() {
     return claims.sub()
 }
 
+// Chave do e-mail para o limite de tentativas e para barrar cadastro parecido: sem acento, largura
+// ou caractere invisivel. NAO serve para achar a conta: isso exige o e-mail igual (findUserByEmail).
+String emailKey(String email) {
+    var split = Normalizer.normalize(email.trim().toLowerCase(), Normalizer$Form.NFKD)
+    return split.replaceAll("[\\p{M}\\p{Cf}\\p{Cc}]+", "")
+}

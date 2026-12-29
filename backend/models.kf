@@ -78,6 +78,9 @@ class UserEntity {
     String lastName
     Int age
     Bool savesMonthly
+    // Onboarding: quanto a pessoa disse que ja gastou no mes e quando disse ("" = nao informou).
+    Long priorSpentCents
+    String priorSpentAt
 
     public constructor(String id, String email, String passwordHash, Role role,
             Long salaryCents, Bool hasSalary, Tier tier, Bool hasVariableIncome,
@@ -103,6 +106,8 @@ class UserEntity {
         this.lastName = lastName
         this.age = age
         this.savesMonthly = false
+        this.priorSpentCents = 0
+        this.priorSpentAt = ""
     }
 }
 
@@ -794,11 +799,6 @@ Category? categoryOrNull(String? raw) {
     } catch (Exception e) {
         return null
     }
-}
-
-// Caixinha livre = nome que nao e o de uma Category (as automaticas nao podem ser renomeadas).
-Bool isFreeEnvelopeName(String name) {
-    return categoryOrNull(name) == null
 }
 
 // A caixinha do usuario com esse nome (comparacao normalizada), exceto a de id `exceptId`; nenhuma = null.

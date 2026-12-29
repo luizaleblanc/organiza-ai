@@ -1,0 +1,163 @@
+import apoio.Cliente
+
+// Segurança: conta de dono removida, QA, e-mail com acento, erros internos, cartão de caixinha,
+// fonte raiz no celular e imagem sem OCR. Só contas fictícias.
+// CONTA_DONO_ANTIGA: e-mail que o código antigo tratava como dono (só por variável, nunca no código).
+// KOF_QA_PASSWORD: a mesma senha de QA dada ao servidor.
+
+String idUnico() {
+    return uuid.v4().substring(0, 13)
+}
+
+String cadastrar(String email) {
+    return chamar("POST", "/api/auth/register", "", "{\"age\":30,\"firstName\":\"Pessoa\",\"lastName\":\"Teste\",\"email\":\"" + email + "\",\"password\":\"Str0ng#Password\"}").status().toString()
+}
+
+Int entrar(String email, String senha) {
+    return chamar("POST", "/api/auth/login", "", "{\"email\":\"" + email + "\",\"password\":\"" + senha + "\"}").status()
+}
+
+Bool qaLigado() {
+    return chamar("GET", "/qa", "", "").status() == 200
+}
+
+// Nada de SQL nem mensagem do banco na resposta.
+String vazamento(String corpo) {
+    var baixo = corpo.toLowerCase()
+    var achados = ""
+    for (var p in listOf("sql", "column", "varchar", "character varying", "too long", "insert into", "data truncation", "constraint", "org.h2", "jdbc")) {
+        if (baixo.contains(p)) {
+            achados += p + " "
+        }
+    }
+    return achados
+}
+
+test "D14: senha inventada não entra nem troca a senha gravada" {
+    var antes = Placar.falhou
+    var dono = ambiente("CONTA_DONO_ANTIGA", "dono-" + idUnico() + "@test.local")
+    cadastrar(dono)
+    conferir("D14-01 senha inventada", "401", "" + entrar(dono, "Inventada#" + idUnico()))
+    conferir("D14-02 senha gravada continua valendo", "200", "" + entrar(dono, "Str0ng#Password"))
+    fechar(antes)
+}
+
+test "D14: QA só com KOF_QA=true e sem senha fixa" {
+    var antes = Placar.falhou
+    var semente = chamar("POST", "/api/qa/seed", "", "")
+    if (!qaLigado()) {
+        conferir("D14-03 seed desligado", "404", "" + semente.status())
+        conferir("D14-04 sessão de QA desligada", "404", "" + chamar("GET", "/api/qa/session", "", "").status())
+        conferir("D14-05 conta de QA com senha inventada", "401", "" + entrar("qa@organiza.local", "Inventada#1"))
+    } else {
+        conferir("D14-06 seed ligado", "200", "" + semente.status())
+        var senha = ambiente("KOF_QA_PASSWORD", "")
+        if (senha != "") {
+            conferir("D14-07 senha vinda da variável", "200", "" + entrar("qa@organiza.local", senha))
+        }
+        if (senha != "Qa@Organiza1") {
+            conferir("D14-08 a senha antiga do código não entra", "401", "" + entrar("qa@organiza.local", "Qa@Organiza1"))
+        }
+        conferir("D14-09 senha inventada", "401", "" + entrar("qa@organiza.local", "Inventada#1"))
+        conferir("D14-10 sessão de QA", "200", "" + chamar("GET", "/api/qa/session", "", "").status())
+    }
+    fechar(antes)
+}
+
+test "D15: e-mail com acento não entra em outra conta" {
+    var antes = Placar.falhou
+    var id = idUnico()
+    var email = "ana-" + id + "@exemplo.test"
+    conferir("D15-01 cadastro", "200", cadastrar(email))
+    conferir("D15-02 domínio acentuado com a mesma senha", "401", "" + entrar("ana-" + id + "@éxemplo.test", "Str0ng#Password"))
+    conferir("D15-03 parte local acentuada", "401", "" + entrar("aña-" + id + "@exemplo.test", "Str0ng#Password"))
+    conferir("D15-04 maiúsculas continuam entrando", "200", "" + entrar(email.toUpperCase(), "Str0ng#Password"))
+    conferir("D15-05 cadastro que só difere por acento", "409", cadastrar("ana-" + id + "@exêmplo.test"))
+    fechar(antes)
+}
+
+test "D15: acento não dá um limite de tentativas novo" {
+    var antes = Placar.falhou
+    var id = idUnico()
+    var email = "bia-" + id + "@exemplo.test"
+    cadastrar(email)
+    for (var i = 0; i < 5; i++) {
+        entrar(email, "Errada#Senha1")
+    }
+    conferir("D15-06 sexta tentativa", "429", "" + entrar(email, "Str0ng#Password"))
+    conferir("D15-07 variante acentuada também bloqueada", "429", "" + entrar("bia-" + id + "@éxemplo.test", "Str0ng#Password"))
+    conferir("D15-08 variante com caractere largo", "429", "" + entrar("bia-" + id + "@ｅxemplo.test", "Str0ng#Password"))
+
+    // forgot (3 por hora) e reset (5 por 30 min) só contam com o e-mail ligado (senão 503).
+    var outro = "caio-" + id + "@exemplo.test"
+    var pedido = "{\"email\":\"" + outro + "\"}"
+    var primeiro = chamar("POST", "/api/auth/forgot-password", "", pedido).status()
+    if (primeiro == 503) {
+        println("PULADO D15-09/10 | e-mail desligado neste servidor")
+    } else {
+        chamar("POST", "/api/auth/forgot-password", "", pedido)
+        chamar("POST", "/api/auth/forgot-password", "", pedido)
+        conferir("D15-09 forgot com variante", "429", "" + chamar("POST", "/api/auth/forgot-password", "", "{\"email\":\"caio-" + id + "@éxemplo.test\"}").status())
+        var corpo = "{\"email\":\"" + outro + "\",\"token\":\"000000\",\"password\":\"Str0ng#Password2\"}"
+        for (var i = 0; i < 5; i++) {
+            chamar("POST", "/api/auth/reset-password", "", corpo)
+        }
+        conferir("D15-10 reset com variante", "429", "" + chamar("POST", "/api/auth/reset-password", "", corpo.replace("@exemplo", "@éxemplo")).status())
+    }
+    fechar(antes)
+}
+
+test "AGY-06: gasto fora do atalho também traz o cartão de caixinha" {
+    var antes = Placar.falhou
+    var token = novaConta("cartao")
+    var fala = conversar(token, "sim, gastei 30 reais em cafeteria", "")
+    var cartao = fala.interaction()
+    var tipo = "sem cartão"
+    if (cartao != null) {
+        tipo = cartao.type()
+    }
+    conferir("S13-01 cartão", "BOX_SUGGESTION", tipo)
+    fechar(antes)
+}
+
+test "erros internos não mostram SQL nem a mensagem do banco" {
+    var antes = Placar.falhou
+    var token = novaConta("erro")
+    var longo = strings.repeat("x", 70000)
+    var r = chamar("POST", "/api/transactions", token, "{\"description\":\"" + longo.substring(0, 600) + "\",\"amount\":10,\"category\":\"FOOD\",\"currency\":\"BRL\"}")
+    conferir("E11-01 lançamento longo demais", "", vazamento(r.corpo()))
+    var c = chamar("POST", "/api/chat/message", token, "{\"message\":\"" + longo + "\"}")
+    conferir("E11-02 mensagem de chat longa demais", "", vazamento(c.corpo()))
+    println("status: lançamento " + r.status() + ", chat " + c.status())
+    fechar(antes)
+}
+
+test "AGY-24: até 600px a fonte raiz é 16px mesmo com User-Agent de desktop" {
+    var antes = Placar.falhou
+    var r = chamar("GET", "/kof-index.css", "", "")
+    if (r.status() != 200) {
+        println("PULADO AGY-24 | servidor sem KOF_WEB_OUT")
+    } else {
+        var css = r.corpo().replace(" ", "").replace("\n", "").replace("\r", "")
+        var depois = css.lastIndexOf("@media(max-width:600px){html{font-size:16px") > css.lastIndexOf("font-size:clamp(")
+        conferir("E24-01 regra do celular vem depois do clamp", "true", "" + depois)
+    }
+    fechar(antes)
+}
+
+test "imagem sem OCR: a resposta diz que a imagem não foi lida" {
+    var antes = Placar.falhou
+    var token = novaConta("imagem")
+    var png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    for (var rota in listOf("/api/invoices/parse", "/api/documents/upload")) {
+        var r = chamar("POST", rota, token, "{\"filename\":\"foto.png\",\"fileBase64\":\"" + png + "\"}")
+        if (r.status() != 422) {
+            println("PULADO " + rota + " | este servidor tem OCR (HTTP " + r.status() + ")")
+        } else {
+            conferirContem("OCR-01 " + rota, "não consegui ler o texto dessa imagem", r.corpo())
+            conferir("OCR-02 " + rota + " sem código interno", "false", "" + (r.corpo().contains("nao ha motor") || r.corpo().contains("fatura válida")))
+        }
+    }
+    resumoFinal()
+    fechar(antes)
+}

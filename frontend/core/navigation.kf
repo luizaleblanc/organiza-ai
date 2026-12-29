@@ -18,6 +18,7 @@ import screens.onb_income_screen
 import screens.onb_debt_screen
 import screens.onb_debt_amount_screen
 import screens.onb_savings_screen
+import screens.onb_spent_screen
 import screens.onb_chips_screen
 import screens.onb_result_screen
 import screens.login_screen
@@ -115,7 +116,7 @@ invalidateFinancialCaches() {
 }
 
 // Limpa todos os caches e estados em memória ao sair ou trocar de conta.
-clearAllAccountState() {
+clearAccountData() {
     resetSettings()
     resetChatUi()
     resetDashboardState()
@@ -123,6 +124,13 @@ clearAllAccountState() {
     resetNotifications()
     clearResultState()
     NavState.profileRequested = false
+}
+
+// Idem, e também zera os formulários de login e cadastro (nenhum campo vaza entre contas).
+clearAllAccountState() {
+    clearAccountData()
+    clearLoginForm()
+    clearSignupForm()
 }
 
 // Único ponto de tratamento de 401: encerra e leva ao login só quando o 401
@@ -146,7 +154,7 @@ navigateTo(Window w, String screen) {
     AppState.loadError = ""
     AppState.loading = false
     if ((screen == "welcome" || screen == "login") && SessionState.token == "") {
-        clearAllAccountState()
+        clearAccountData()
     } else {
         if (screen == "envelopes" || screen == "welcome" || screen == "login") {
             resetEnvelopes()
@@ -182,7 +190,7 @@ Bool isEntryScreen() {
     var s = AppState.currentScreen
     return s == "welcome" || s == "login" || s == "signup" || s == "onboarding"
         || s == "onb_salary" || s == "onb_income" || s == "onb_debt"
-        || s == "onb_debt_amount" || s == "onb_savings" || s == "onb_chips" || s == "onb_result"
+        || s == "onb_debt_amount" || s == "onb_savings" || s == "onb_spent" || s == "onb_chips" || s == "onb_result"
 }
 
 View buildEntryContent(Window w) {
@@ -203,6 +211,9 @@ View buildEntryContent(Window w) {
     }
     if (AppState.currentScreen == "onb_savings") {
         return onbSavingsScreen(w)
+    }
+    if (AppState.currentScreen == "onb_spent") {
+        return onbSpentScreen(w)
     }
     if (AppState.currentScreen == "onb_chips") {
         return onbChipsScreen(w)
