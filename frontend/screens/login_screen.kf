@@ -52,9 +52,9 @@ clearLoginForm() {
 Style authDesktopShellCss()    = Style("display: flex; flex-direction: row; flex-wrap: nowrap; align-items: stretch; flex-grow: 1; width: 100%; padding: 0; background: transparent")
 Style authBrandPanelCss() {
     if (isLight()) {
-        return Style("flex: 0 0 37%; min-width: 300; position: relative; overflow: hidden; background: linear-gradient(160deg, rgba(37,99,235,.07), rgba(29,78,216,.04)); border-right: 2px solid rgba(0,0,0,.06); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 72px 64px; box-sizing: border-box")
+        return Style("flex: 0 0 37%; min-width: 300; position: relative; overflow: hidden; background: linear-gradient(160deg, rgba(37,99,235,.07), rgba(29,78,216,.04)); border-right: 2px solid rgba(0,0,0,.06); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 72px 40px; box-sizing: border-box")
     }
-    return Style("flex: 0 0 37%; min-width: 300; position: relative; overflow: hidden; background: linear-gradient(160deg, rgba(0,212,255,.10), rgba(0,102,255,.04)); border-right: 2px solid rgba(255,255,255,.06); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 72px 64px; box-sizing: border-box")
+    return Style("flex: 0 0 37%; min-width: 300; position: relative; overflow: hidden; background: linear-gradient(160deg, rgba(0,212,255,.10), rgba(0,102,255,.04)); border-right: 2px solid rgba(255,255,255,.06); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 72px 40px; box-sizing: border-box")
 }
 Style authPanelContentCss() = Style("position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 0; background: transparent")
 Style authBrandMarkLeftCss()   = Style("align-self: center; padding: 0; background: transparent; line-height: 0em")
@@ -91,13 +91,13 @@ Style authSubheadingCss() {
     if (isLight()) {
         return Style("color: #6B7280; font-size: 0.9375rem; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif")
     }
-    return Style("color: #4A5578; font-size: 0.9375rem; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif")
+    return Style("color: #7B8EAD; font-size: 0.9375rem; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif")
 }
 Style authSubheadingMobCss() {
     if (isLight()) {
         return Style("color: #6B7280; font-size: 0.875rem; margin: 0; text-align: center; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif")
     }
-    return Style("color: #4A5578; font-size: 0.875rem; margin: 0; text-align: center; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif")
+    return Style("color: #7B8EAD; font-size: 0.875rem; margin: 0; text-align: center; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif")
 }
 Style authHeaderBlockCss()     = Style("display: flex; flex-direction: column; gap: 2; width: 100%; margin-bottom: 4px; padding: 0; background: transparent")
 Style authFormCss()            = Style("display: flex; flex-direction: column; align-items: stretch; gap: 16; width: 100%; margin: 0")
@@ -320,8 +320,9 @@ View brandHeadline(String headline) {
     List<View> words = listOf()
     if (at < 0) {
         var whole = Label(headline)
-        whole.setStyle(headlineWordCss())
-        words.add(whole)
+        whole.setId("brand-headline")
+        whole.setStyle(authBrandHeadlineCss())
+        return whole
     } else {
         val before = headline.substring(0, at).trim().split(" ")
         for (var i = 0; i < before.length; i++) {
@@ -374,7 +375,9 @@ View authBrandPanel(String headline, String subtitle, String panelId) {
     var panel = View(screenStyle())
     panel.setId(panelId)
     panel.setStyle(authBrandPanelCss())
-    panel.bind(Column(listOf(wavesLayer, content)))
+    var inner = Column(listOf(wavesLayer, content))
+    inner.setStyle(Style("width: 100%; max-width: 100%; min-width: 0; position: relative; z-index: 1"))
+    panel.bind(inner)
     return panel
 }
 
@@ -531,11 +534,17 @@ submitLogin(Window w, Input emailField, Input passwordField) {
     AppState.formError = ""
     LoginForm.busy = true
     mountScreen(w)
+    val loginEmail = LoginForm.email
+    val loginPassword = LoginForm.password
     try {
         clearAllAccountState()
-        login(LoginForm.email, LoginForm.password)
+        LoginForm.busy = true
+        val loginToken = login(loginEmail, loginPassword)
         val profile = me()
         loadThemePreference()
+        if (SessionState.token != loginToken) {
+            throw msgSessionExpired()
+        }
         clearLoginForm()
         if (profile.onboardingCompleted()) {
             navigateTo(w, "dashboard")
@@ -545,6 +554,8 @@ submitLogin(Window w, Input emailField, Input passwordField) {
         }
     } catch (String e) {
         SessionState.token = ""
+        LoginForm.email = loginEmail
+        LoginForm.password = loginPassword
         LoginForm.busy = false
         AppState.formError = e
         mountScreen(w)

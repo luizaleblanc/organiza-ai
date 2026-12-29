@@ -64,10 +64,10 @@ Style tileAccentCss()         = themed(Style("color: #2563EB; font-size: 2rem; f
 Style tileSuccessCss()        = themed(Style("color: #1A1D2E; font-size: 2rem; font-weight: 700; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #00E5A0; font-size: 2rem; font-weight: 700; line-height: 1em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style tileSubCss()            = themed(Style("color: #6B7280; font-size: 0.875rem; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.875rem; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 
-Style tileHeroLabelCss()      = themed(Style("color: #6B7280; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #4A5578; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style tileHeroLabelCss()      = themed(Style("color: #6B7280; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style tileHeroValueCss()      = themed(Style("color: #2563EB; font-size: 2.25rem; font-weight: 700; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #00D4FF; font-size: 2.25rem; font-weight: 700; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style tileHeroSubCss()        = themed(Style("color: #6B7280; font-size: 0.75rem; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.75rem; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
-Style tileMobileLabelCss()    = themed(Style("color: #6B7280; font-size: 0.625rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #4A5578; font-size: 0.625rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
+Style tileMobileLabelCss()    = themed(Style("color: #6B7280; font-size: 0.625rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.625rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style tileMobileValueCss()    = themed(Style("color: #1A1D2E; font-size: 1.25rem; font-weight: 700; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #F0F0F0; font-size: 1.25rem; font-weight: 700; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style tileMobileSuccessCss()  = themed(Style("color: #1A1D2E; font-size: 1.25rem; font-weight: 700; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #00E5A0; font-size: 1.25rem; font-weight: 700; margin: 2px 0 0 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 
@@ -119,7 +119,7 @@ Style legendNameCss()         = themed(Style("color: #1A1D2E; font-size: 0.875re
 Style legendNameSelCss()      = themed(Style("color: #1A1D2E; font-size: 0.875rem; font-weight: 700; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #F0F0F0; font-size: 0.875rem; font-weight: 700; margin: 0; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style legendValCss()          = themed(Style("color: #6B7280; font-size: 0.8125rem; margin: 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"), Style("color: #7B8EAD; font-size: 0.8125rem; margin: 0; white-space: nowrap; font-family: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"))
 Style barChartContainerCss() = Style("display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; gap: 8; padding: 16px 0; box-sizing: border-box")
-Style barChartGridCss() = Style("display: flex; flex-direction: row; flex-wrap: nowrap; justify-content: space-around; align-items: flex-end; width: 100%; height: 180; gap: 4; border-bottom: 2px solid rgba(255,255,255,.14); padding-bottom: 0; box-sizing: border-box; background: transparent")
+Style barChartGridCss() = themed(Style("display: flex; flex-direction: row; flex-wrap: nowrap; justify-content: space-around; align-items: flex-end; width: 100%; height: 180; gap: 4; border-bottom: 2px solid #E5E7EB; padding-bottom: 0; box-sizing: border-box; background: transparent"), Style("display: flex; flex-direction: row; flex-wrap: nowrap; justify-content: space-around; align-items: flex-end; width: 100%; height: 180; gap: 4; border-bottom: 2px solid rgba(255,255,255,.14); padding-bottom: 0; box-sizing: border-box; background: transparent"))
 Style barColCss() = Style("display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 170; width: 32%; min-width: 0; flex-shrink: 1; background: transparent; padding: 0; box-sizing: border-box")
 Style barPillarBoxCss() = Style("display: flex; flex-direction: column; justify-content: flex-end; align-items: center; width: 100%; height: 160; background: transparent; padding: 0")
 Style barSpacerCss()         = Style("width: 100%; background: transparent; padding: 0; min-height: 0")
@@ -251,6 +251,8 @@ selectPeriod(Window w, String period) {
         return
     }
     DashState.period = period
+    // O ano escolhido vale só na aba Ano; Mês e Semana voltam ao período atual.
+    DashState.selectedMonth = ""
     DashState.raw = ""
     DashState.yearRaw = ""
     DashState.fresh = false
@@ -439,9 +441,13 @@ Double onboardingPlannedSpendable(DashboardResponse d) {
     return sum
 }
 
-Double displayedSpent(DashboardResponse d) = d.salary
+Double displayedSpent(DashboardResponse d) {
+    if (d.totalSpent > 0.0) { return d.totalSpent }
+    return d.salary
+}
 
 Double displayedPulse(DashboardResponse d) {
+    if (d.totalSpent > 0.0) { return d.pulse }
     if (d.salary > 0.0 && d.daysRemaining > 0) {
         return math.roundTo(d.salary / (d.daysRemaining * 1.0), 2)
     }
@@ -455,7 +461,14 @@ View tiles(DashboardResponse d) {
     val currentSpent = displayedSpent(d)
     val currentPulse = displayedPulse(d)
     val spentSub = displayedSpentSub(d)
-    val pulseSub = "Baseado no seu planejamento inicial · " + daysRemainingText(d.daysRemaining)
+    var pulseSub = "Baseado no seu planejamento inicial · " + daysRemainingText(d.daysRemaining)
+    var pulseLabel = "Pode gastar hoje (prévia)"
+    var spentLabel = "Orçamento planejado"
+    if (d.totalSpent > 0.0) {
+        pulseSub = "Com gastos confirmados · " + daysRemainingText(d.daysRemaining)
+        pulseLabel = "Pode gastar hoje"
+        spentLabel = "Gastos confirmados"
+    }
     var reserveSub = "Sem meta definida"
     if (d.reserve.hasGoal && d.reserve.goal > 0.0) {
         reserveSub = "Meta: " + brlShort(brl(d.reserve.goal)) + " — " + String.valueOf(d.reserve.percent) + "%"
@@ -464,16 +477,16 @@ View tiles(DashboardResponse d) {
     }
     if (AppState.isDesktop) {
         var row = Row(listOf(
-            tile("pulse", "Pode gastar hoje (prévia)", brl(currentPulse), tileAccentCss(), pulseSub, dashPulseCardCss(), tileLabelCss(), tileSubCss()),
-            tile("spent", "Orçamento planejado", brl(currentSpent), tileValueCss(), spentSub, dashPulseCardCss(), tileLabelCss(), tileSubCss()),
+            tile("pulse", pulseLabel, brl(currentPulse), tileAccentCss(), pulseSub, dashPulseCardCss(), tileLabelCss(), tileSubCss()),
+            tile("spent", spentLabel, brl(currentSpent), tileValueCss(), spentSub, dashPulseCardCss(), tileLabelCss(), tileSubCss()),
             tile("reserve", "Reserva acumulada", brl(displayedReserve(d)), tileSuccessCss(), reserveSub, dashPulseCardCss(), tileLabelCss(), tileSubCss())))
         row.setId("dash-tiles")
         row.setStyle(dashGridG3Css())
         return row
     }
-    var hero = tile("pulse", "Pode gastar hoje (prévia)", brl(currentPulse), tileHeroValueCss(), pulseSub, dashPulseHeroCss(), tileHeroLabelCss(), tileHeroSubCss())
+    var hero = tile("pulse", pulseLabel, brl(currentPulse), tileHeroValueCss(), pulseSub, dashPulseHeroCss(), tileHeroLabelCss(), tileHeroSubCss())
     var pair = Column(listOf(
-        tile("spent", "Orçamento planejado", brl(currentSpent), tileMobileValueCss(), spentSub, dashCardMobileCss(), tileMobileLabelCss(), tileSubCss()),
+        tile("spent", spentLabel, brl(currentSpent), tileMobileValueCss(), spentSub, dashCardMobileCss(), tileMobileLabelCss(), tileSubCss()),
         tile("reserve", "Reserva acumulada", brl(displayedReserve(d)), tileMobileSuccessCss(), reserveSub, dashCardMobileCss(), tileMobileLabelCss(), tileSubCss())))
     pair.setStyle(dashMobileStackCss())
     var col = Column(listOf(hero, pair))
@@ -524,6 +537,7 @@ Int calendarToday(DashboardResponse d, Int daysInMonth) {
 }
 
 Double dailyPrediction(DashboardResponse d, Int weekday) {
+    if (d.totalSpent > 0.0) { return d.pulse }
     var multiplier = 1.0
     if (weekday == 4) { multiplier = 0.95 }
     if (weekday == 5 || weekday == 6) { multiplier = 0.9 }
@@ -738,10 +752,11 @@ Style barFillStyle(Int i) {
     return barPillarWarningCss()
 }
 
-View verticalBarPillar(BucketBalanceDTO b, Int i) {
+View verticalBarPillar(BucketBalanceDTO b, Int i, Double totalSpent) {
     var p = b.percentage
+    if (totalSpent > 0.0) { p = math.roundTo(b.spentAmount * 100.0 / totalSpent, 0) as Int }
     if (p > 100) { p = 100 }
-    if (p < 5) { p = 5 }
+    if (p > 0 && p < 5) { p = 5 }
 
     var rest = View(screenStyle())
     rest.setStyle(barSpacerCss())
@@ -757,10 +772,16 @@ View verticalBarPillar(BucketBalanceDTO b, Int i) {
     return col
 }
 
-View verticalBarLabel(BucketBalanceDTO b, Int i) {
-    var valLabel = idLabel(brlShort(brl(b.plannedAmount)), "bar-val-" + i, barValLabelCss())
+View verticalBarLabel(BucketBalanceDTO b, Int i, Bool hasSpent) {
+    var value = b.plannedAmount
+    var detail = String.valueOf(b.percentage) + "%"
+    if (hasSpent) {
+        value = b.spentAmount
+        detail = "Confirmado"
+    }
+    var valLabel = idLabel(brlShort(brl(value)), "bar-val-" + i, barValLabelCss())
     var name = idLabel(b.name, "bar-name-" + i, barNameLabelCss())
-    var pct = idLabel(String.valueOf(b.percentage) + "%", "bar-pct-" + i, barPctLabelCss())
+    var pct = idLabel(detail, "bar-pct-" + i, barPctLabelCss())
     var col = Column(listOf(valLabel, name, pct))
     col.setStyle(Style("display: flex; flex-direction: column; align-items: center; flex: 1 1 0; min-width: 0; gap: 2"))
     return col
@@ -836,8 +857,8 @@ View distributionCard(Window w, DashboardResponse d) {
     var labels: List<View> = listOf()
     var i = 0
     for (var b in d.buckets) {
-        pillars.add(verticalBarPillar(b, i))
-        labels.add(verticalBarLabel(b, i))
+        pillars.add(verticalBarPillar(b, i, d.totalSpent))
+        labels.add(verticalBarLabel(b, i, d.totalSpent > 0.0))
         i = i + 1
     }
     if (i == 0) {
@@ -871,8 +892,10 @@ View distributionCard(Window w, DashboardResponse d) {
         titleCss = cardTitleCss()
         cardCss = dashCardCss()
     }
+    var headingText = "Prévia do Modelo de Economia"
+    if (d.totalSpent > 0.0) { headingText = "Gastos confirmados por grupo" }
     var heading = Column(listOf(
-        idLabel("Prévia do Modelo de Economia", "dist-title", titleCss),
+        idLabel(headingText, "dist-title", titleCss),
         idLabel(modelFriendlyName(d.budgetModel), "dist-model", distributionModelCss())))
     heading.setStyle(Style("display: flex; flex-direction: column; gap: 2; min-width: 180; flex: 1 1 180"))
     var headRow = Row(listOf(heading, chartPreferenceButton(w)))
@@ -982,11 +1005,11 @@ View sideBySideChart(DashboardResponse d) {
     return col
 }
 
-Style yearCategoryBarFullCss() = Style("height: 10; width: 100%; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)")
-Style yearCategoryBar75Css() = Style("height: 10; width: 75%; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)")
-Style yearCategoryBar50Css() = Style("height: 10; width: 50%; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)")
-Style yearCategoryBar25Css() = Style("height: 10; width: 25%; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)")
-Style yearCategoryBarSmallCss() = Style("height: 10; width: 10%; min-width: 2; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)")
+Style yearCategoryBarFullCss() = themed(Style("height: 10; width: 100%; border-radius: 5; background: linear-gradient(90deg, #2563EB, #1D4ED8)"), Style("height: 10; width: 100%; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)"))
+Style yearCategoryBar75Css() = themed(Style("height: 10; width: 75%; border-radius: 5; background: linear-gradient(90deg, #2563EB, #1D4ED8)"), Style("height: 10; width: 75%; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)"))
+Style yearCategoryBar50Css() = themed(Style("height: 10; width: 50%; border-radius: 5; background: linear-gradient(90deg, #2563EB, #1D4ED8)"), Style("height: 10; width: 50%; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)"))
+Style yearCategoryBar25Css() = themed(Style("height: 10; width: 25%; border-radius: 5; background: linear-gradient(90deg, #2563EB, #1D4ED8)"), Style("height: 10; width: 25%; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)"))
+Style yearCategoryBarSmallCss() = themed(Style("height: 10; width: 10%; min-width: 2; border-radius: 5; background: linear-gradient(90deg, #2563EB, #1D4ED8)"), Style("height: 10; width: 10%; min-width: 2; border-radius: 5; background: linear-gradient(90deg, #00D4FF, #0066FF)"))
 
 // Gráfico anual por categoria, usado como opção de visualização no cabeçalho Ano.
 View yearCategoryChart(DashboardResponse d) {
@@ -1107,8 +1130,10 @@ String dashSubtitle(DashboardResponse? d) {
         return "Prévia do Planejamento"
     }
     if (DashState.period == "year") {
+        if (DashState.selectedMonth.length >= 4) { return "Seus gastos confirmados · " + DashState.selectedMonth.substring(0, 4) }
         return "Seus gastos confirmados · " + d.from.substring(0, 4)
     }
+    if (d.totalSpent > 0.0) { return "Gastos confirmados · " + monthYearFromIso(d.from) }
     return "Prévia do Planejamento · " + monthYearFromIso(d.from)
 }
 
@@ -1345,6 +1370,37 @@ View yearEmpty(Window w, String year) {
     return yearCard("year-empty", "Seu " + year + " ainda está em branco", body)
 }
 
+selectYear(Window w, String monthKey) {
+    if (DashState.selectedMonth == monthKey) { return }
+    DashState.selectedMonth = monthKey
+    DashState.raw = ""
+    DashState.yearRaw = ""
+    DashState.fresh = false
+    mountScreen(w)
+}
+
+View yearSelector(Window w, YearDashboard y, String selectedYear) {
+    var choices: List<View> = listOf()
+    var years: List<String> = listOf()
+    for (var mi in y.availableMonths) {
+        if (mi.key.length >= 7) {
+            val year = mi.key.substring(0, 4)
+            if (!years.contains(year)) {
+                years.add(year)
+                val monthKey = mi.key
+                var button = Button(year, () -> selectYear(w, monthKey))
+                button.setId("year-select-" + year)
+                if (year == selectedYear) { button.setStyle(dashTabActiveCss()) } else { button.setStyle(dashTabCss()) }
+                choices.add(button)
+            }
+        }
+    }
+    var row = Row(choices)
+    row.setId("year-selector")
+    row.setStyle(dashTabsCss())
+    return row
+}
+
 List<View> yearSections(Window w) {
     var out: List<View> = listOf()
     val y = yearDashboardData()
@@ -1354,6 +1410,7 @@ List<View> yearSections(Window w) {
     }
     var year = y.rangeStart
     if (year.length >= 4) { year = year.substring(0, 4) }
+    out.add(yearSelector(w, y, year))
     if (y.confirmedCount == 0 && y.flows.pendingReviewCount == 0) {
         out.add(yearEmpty(w, year))
         return out

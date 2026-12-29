@@ -171,16 +171,8 @@ String categoryLabel(String category) {
 
 List<String> categoryCodes() = listOf("HOUSING", "GROCERIES", "TRANSPORT", "FOOD", "SUBSCRIPTIONS", "LEISURE", "HEALTH", "PHARMA", "AUTO", "EDUCATION", "SHOPPING", "OTHER")
 
-// Nome de caixinha igual ao de uma Category = caixinha automática.
-Bool isCategoryName(String name) = categoryCodes().contains(name)
-
-// Rótulo da caixinha: Category -> português; nome livre -> o texto digitado, como veio.
-String envelopeLabel(String name) {
-    if (isCategoryName(name)) {
-        return categoryLabel(name)
-    }
-    return name
-}
+// O nome mostrado é o nome editável que veio da API.
+String envelopeLabel(String name) = name
 
 // Validação local do nome digitado (já com trim); "" = válido.
 String envelopeNameError(String name) {

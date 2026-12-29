@@ -40,6 +40,7 @@ record ConfirmImportDispatchRequest(String intent, List<String> attachmentIds, C
 record QueryCategoriesParamsRequest(String period, String categories)
 record QueryCategoriesDispatchRequest(String intent, QueryCategoriesParamsRequest parameters)
 record IntentDispatchApiResponse(String status, String intent, String correlationId, Bool requiresConfirmation, String message, String? dataJson)
+record ConfirmSavedResponse(Int savedCount, Double savedTotal)
 record ReclassifyTxRequest(List<String> txIds, String category)
 record ReclassifyTxToEnvelopeRequest(List<String> txIds, String category, String envelopeId)
 record LatestDocSyncResponse(Bool hasDocument, String? status, ChatInteractionResponse? interaction)
@@ -384,7 +385,6 @@ confirmInvoiceRegistrationAction(ChatInteractionResponse interaction) {
         return
     }
     val token = SessionState.token
-    val totalCents = sumSelectedCents(interaction.items())
     ChatUi.interactionBusy = true
     ChatUi.interactionError = ""
     ChatUi.interactionInfo = ""
@@ -405,6 +405,13 @@ confirmInvoiceRegistrationAction(ChatInteractionResponse interaction) {
                 } else if (res.status() == "ERROR" || res.status() == "UNAUTHORIZED") {
                     ChatUi.interactionError = res.message()
                 } else {
+                    var savedCount = 0
+                    var savedTotal = 0.0
+                    val savedJson = res.dataJson()
+                    if (savedJson == null || savedJson.trim() == "") { throw msgNetwork() }
+                    val saved = json.decode<ConfirmSavedResponse>(savedJson)
+                    savedCount = saved.savedCount()
+                    savedTotal = saved.savedTotal()
                     chatAppend("ASSISTANT", chatEncode(res.message()))
                     var periodLabel = period
                     val pl = interaction.periodLabel()
@@ -419,9 +426,9 @@ confirmInvoiceRegistrationAction(ChatInteractionResponse interaction) {
                         "R$ 0,00",
                         0,
                         listOf(),
-                        brlFromCents(totalCents),
-                        chosen.size,
-                        listOf(ChatFlowLineItemResponse("Despesas registradas", brlFromCents(totalCents), chosen.size, "Salvas nas suas caixinhas sem duplicidade")),
+                        brl(savedTotal),
+                        savedCount,
+                        listOf(ChatFlowLineItemResponse("Despesas registradas", brl(savedTotal), savedCount, "Salvas nas suas caixinhas sem duplicidade")),
                         "R$ 0,00",
                         0
                     )

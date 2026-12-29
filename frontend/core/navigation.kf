@@ -115,7 +115,7 @@ invalidateFinancialCaches() {
 }
 
 // Limpa todos os caches e estados em memória ao sair ou trocar de conta.
-clearAllAccountState() {
+clearAccountData() {
     resetSettings()
     resetChatUi()
     resetDashboardState()
@@ -123,6 +123,13 @@ clearAllAccountState() {
     resetNotifications()
     clearResultState()
     NavState.profileRequested = false
+}
+
+// Idem, e também zera os formulários de login e cadastro (nenhum campo vaza entre contas).
+clearAllAccountState() {
+    clearAccountData()
+    clearLoginForm()
+    clearSignupForm()
 }
 
 // Único ponto de tratamento de 401: encerra e leva ao login só quando o 401
@@ -146,7 +153,7 @@ navigateTo(Window w, String screen) {
     AppState.loadError = ""
     AppState.loading = false
     if ((screen == "welcome" || screen == "login") && SessionState.token == "") {
-        clearAllAccountState()
+        clearAccountData()
     } else {
         if (screen == "envelopes" || screen == "welcome" || screen == "login") {
             resetEnvelopes()

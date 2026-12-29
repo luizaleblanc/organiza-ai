@@ -33,7 +33,12 @@ record YearDashboard(String state, String period, String selectedMonthLabel, Str
     List<YearMonthItem> availableMonths, Double confirmedTotal, Int confirmedCount, YearTopCategory? topCategory,
     YearFlows flows, List<YearCategoryItem> categories, List<YearEvolutionPoint> evolution)
 
-String fetchYearDashboard() = getOrThrow("/api/dashboard/calculated?period=year")
+String fetchYearDashboard() {
+    if (DashState.selectedMonth != "") {
+        return getOrThrow("/api/dashboard/calculated?period=year&month=" + DashState.selectedMonth)
+    }
+    return getOrThrow("/api/dashboard/calculated?period=year")
+}
 
 YearDashboard? yearDashboardData() {
     if (DashState.yearRaw == "") {
