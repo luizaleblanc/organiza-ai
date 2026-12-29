@@ -18,7 +18,7 @@ record RegisterRequest(String firstName, String lastName, Int age, String email,
 record ForgotPasswordRequest(String email)
 record ResetPasswordRequest(String email, String token, String password)
 record MessageResponse(String message)
-record OnboardingRequest(Double salary, String incomeType, Bool hasDebt, Double debtAmount)
+record OnboardingRequest(Double salary, String incomeType, Bool hasDebt, Double debtAmount, Double alreadySpent)
 record MeResponse(String name, String email, Bool onboardingCompleted, String tier)
 record BucketSummary(String name, Int percentage, Double amount)
 record OnboardingResponse(String suggestedModel, String description, List<BucketSummary> buckets)
@@ -423,12 +423,12 @@ MeResponse me() {
 }
 
 // debtAmount em reais; 0.0 quando não há dívida (edge case da Tela 6).
-OnboardingResponse submitOnboarding(Double salary, String incomeType, Bool hasDebt, Double debtAmount) {
+OnboardingResponse submitOnboarding(Double salary, String incomeType, Bool hasDebt, Double debtAmount, Double alreadySpent) {
     var debt = 0.0
     if (hasDebt) {
         debt = debtAmount
     }
-    val body = postOrThrow("/api/users/onboarding", json.encode(OnboardingRequest(salary, incomeType, hasDebt, debt)))
+    val body = postOrThrow("/api/users/onboarding", json.encode(OnboardingRequest(salary, incomeType, hasDebt, debt, alreadySpent)))
     if (!body.contains("\"suggestedModel\"")) {
         throw msgNetwork()
     }

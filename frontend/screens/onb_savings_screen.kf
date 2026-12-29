@@ -18,7 +18,7 @@ import components.form_widgets
 // Dots (2 de 5), título, subtítulo, 3 radioChoiceCard:
 //   - "Sim" -> caixa condicional com bigMoneyAmount ("Quanto você já tem guardado?")
 //   - "Esses dados sobre mim estão errados. Limpe tudo." -> reset completo para "onb_salary"
-//   - "Não" -> avança para "onb_chips"
+//   - "Não" -> avança para "onb_spent"
 // =============================================================================
 
 String msgInvalidSavingsAmount() = "Digite um valor entre R$ 1 e R$ 1.000.000."
@@ -81,7 +81,7 @@ savingsNext(Window w, Input field) {
             return
         }
         AppState.formError = ""
-        navigateTo(w, "onb_chips")
+        navigateTo(w, "onb_spent")
         return
     }
     if (choice == "RESET") {
@@ -93,7 +93,7 @@ savingsNext(Window w, Input field) {
     if (choice == "NO") {
         OnboardingState.savingsAmount = ""
         AppState.formError = ""
-        navigateTo(w, "onb_chips")
+        navigateTo(w, "onb_spent")
     }
 }
 

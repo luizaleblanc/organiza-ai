@@ -18,7 +18,7 @@ record CategoryTotal(String category, Double total, Int count, Double percentage
 record TransactionOutput(String id, String description, String category, Double value, String currency, String? envelopeId, String? createdAt)
 record DashboardResponse(String period, String from, Double totalSpent, String currency, Double salary,
     Double pulse, Int daysRemaining, String budgetModel, List<BucketBalanceDTO> buckets, ReserveSummary reserve,
-    List<CategoryTotal> categories, List<TransactionOutput> recentTransactions)
+    List<CategoryTotal> categories, List<TransactionOutput> recentTransactions, Double priorSpent)
 
 // Aba Ano personalizada: espelha GET /api/dashboard/calculated?period=year
 // (backend/overview.kf, calculatedDashboardOf). Só transações confirmadas e

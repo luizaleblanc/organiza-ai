@@ -441,17 +441,22 @@ Double onboardingPlannedSpendable(DashboardResponse d) {
     return sum
 }
 
+// Lançamentos do período + o gasto informado no onboarding que ainda não foi lançado.
+Double monthSpent(DashboardResponse d) = d.totalSpent + d.priorSpent
+
 Double displayedSpent(DashboardResponse d) {
-    if (d.totalSpent > 0.0) { return d.totalSpent }
+    if (monthSpent(d) > 0.0) { return monthSpent(d) }
     return d.salary
 }
 
 Double displayedPulse(DashboardResponse d) {
-    if (d.totalSpent > 0.0) { return d.pulse }
-    if (d.salary > 0.0 && d.daysRemaining > 0) {
-        return math.roundTo(d.salary / (d.daysRemaining * 1.0), 2)
-    }
     return d.pulse
+}
+
+// O backend já descontou algum gasto do mês (mesmo que a aba aberta não tenha lançamentos).
+Bool pulseHasSpending(DashboardResponse d) {
+    if (monthSpent(d) > 0.0) { return true }
+    return d.daysRemaining > 0 && d.pulse < math.roundTo(d.salary / (d.daysRemaining * 1.0), 2)
 }
 
 String displayedSpentSub(DashboardResponse d) = "Modelo " + modelFriendlyName(d.budgetModel)
@@ -460,14 +465,20 @@ Double displayedReserve(DashboardResponse d) = d.reserve.accumulated
 View tiles(DashboardResponse d) {
     val currentSpent = displayedSpent(d)
     val currentPulse = displayedPulse(d)
-    val spentSub = displayedSpentSub(d)
+    var spentSub = displayedSpentSub(d)
     var pulseSub = "Baseado no seu planejamento inicial · " + daysRemainingText(d.daysRemaining)
     var pulseLabel = "Pode gastar hoje (prévia)"
     var spentLabel = "Orçamento planejado"
-    if (d.totalSpent > 0.0) {
-        pulseSub = "Com gastos confirmados · " + daysRemainingText(d.daysRemaining)
+    if (pulseHasSpending(d)) {
+        pulseSub = "Já descontando seus gastos · " + daysRemainingText(d.daysRemaining)
         pulseLabel = "Pode gastar hoje"
+    }
+    if (monthSpent(d) > 0.0) {
         spentLabel = "Gastos confirmados"
+    }
+    if (d.priorSpent > 0.0) {
+        spentLabel = "Gastos do mês"
+        spentSub = brl(d.priorSpent) + " informados por você"
     }
     var reserveSub = "Sem meta definida"
     if (d.reserve.hasGoal && d.reserve.goal > 0.0) {
@@ -537,19 +548,35 @@ Int calendarToday(DashboardResponse d, Int daysInMonth) {
 }
 
 Double dailyPrediction(DashboardResponse d, Int weekday) {
-    if (d.totalSpent > 0.0) { return d.pulse }
+    if (pulseHasSpending(d)) { return d.pulse }
     var multiplier = 1.0
     if (weekday == 4) { multiplier = 0.95 }
     if (weekday == 5 || weekday == 6) { multiplier = 0.9 }
     return math.roundTo(displayedPulse(d) * multiplier, 2)
 }
 
+// Celular e tela final do onboarding: células estreitas, então o valor sai em reais inteiros, sem "R$".
+Bool calendarCompact() = !AppState.isDesktop || AppState.currentScreen == "onb_result"
+
+// "R$ 96,77" -> "96": corta os centavos (nunca indica mais do que dá para gastar).
+String compactReais(Double value) {
+    var full = brl(value).replace("R$", "").trim()
+    val comma = full.indexOf(",")
+    if (comma > 0) { full = full.substring(0, comma) }
+    return full
+}
+
 View calendarDay(DashboardResponse d, Int year, Int month, Int day, Int today) {
     val weekday = calendarWeekday(year, month, day)
     var amount = "Encerrado"
+    if (calendarCompact()) { amount = "—" }
     var amountCss = calendarPastTextCss()
     if (day >= today) {
-        amount = brl(dailyPrediction(d, weekday))
+        // Hoje repete o cartão "Pode gastar hoje"; a cadência de fim de semana vale para os próximos dias.
+        var forecast = displayedPulse(d)
+        if (day > today) { forecast = dailyPrediction(d, weekday) }
+        amount = brl(forecast)
+        if (calendarCompact()) { amount = compactReais(forecast) }
         amountCss = calendarForecastCss()
     }
     var cell = Column(listOf(
@@ -597,9 +624,11 @@ View spendingCalendar(DashboardResponse d) {
     grid.setId("spending-calendar-grid")
     grid.setStyle(calendarGridCss())
 
+    var subtitle = "Previsão personalizada pelo saldo e ritmo do mês"
+    if (calendarCompact()) { subtitle = "Quanto você pode gastar em cada dia, em reais" }
     var intro = Column(listOf(
         idLabel(monthYear(month, year), "spending-calendar-title", calendarTitleCss()),
-        idLabel("Previsão personalizada pelo saldo e ritmo do mês", "spending-calendar-subtitle", calendarSubCss())))
+        idLabel(subtitle, "spending-calendar-subtitle", calendarSubCss())))
     intro.setStyle(calendarIntroCss())
     var badge = idLabel("PREVISÃO INTELIGENTE", "spending-calendar-badge", calendarBadgeCss())
     var head = Row(listOf(intro, badge))
@@ -1466,6 +1495,8 @@ View dashboardScreen(Window w) {
                 items.add(v)
             }
         } else {
+            // Mês é a aba inicial: o calendário aparece logo que a pessoa sai do onboarding.
+            items.add(spendingCalendar(d))
             var cardsToShow: List<View> = listOf()
             cardsToShow.add(distributionCard(w, d))
             if (DashState.showCategoryChart && (DashState.period == "year" || d.categories.size > 0)) {

@@ -6,8 +6,11 @@ import core.app_state
 import core.format
 import core.auth_api
 import core.onb_api
+import kof.json
+import core.dashboard_api
 import core.navigation
 import components.form_widgets
+import screens.dashboard_screen
 
 // =============================================================================
 // Tela 7 — Resultado do onboarding + helpers compartilhados do fluxo (5 etapas)
@@ -24,10 +27,13 @@ import components.form_widgets
 class ResultState {
     static OnboardingResponse? last
     static OnboardingResponse? empty
+    // Quanto dá para gastar por dia, calculado pelo backend (saldo do mês ÷ dias que faltam).
+    static String dashRaw = ""
 }
 
 clearResultState() {
     ResultState.last = ResultState.empty
+    ResultState.dashRaw = ""
 }
 
 sendOnboardingAndChips(Window w, List<String> fixed, List<String> variable) {
@@ -42,11 +48,15 @@ sendOnboardingAndChips(Window w, List<String> fixed, List<String> variable) {
     if (OnboardingState.hasDebt) {
         debt = parseMoney(OnboardingState.debtAmount)
     }
+    var spent = 0.0
+    if (OnboardingState.spentChoice == "YES") {
+        spent = parseMoney(OnboardingState.spentAmount)
+    }
     var err = ""
     try {
-        val profile = OnboardingState.salary + "|" + OnboardingState.incomeType + "|" + String.valueOf(OnboardingState.hasDebt) + "|" + String.valueOf(debt)
+        val profile = OnboardingState.salary + "|" + OnboardingState.incomeType + "|" + String.valueOf(OnboardingState.hasDebt) + "|" + String.valueOf(debt) + "|" + String.valueOf(spent)
         if (SessionState.token == token && OnboardingState.sentProfile != profile) {
-            ResultState.last = submitOnboarding(parseMoney(OnboardingState.salary), OnboardingState.incomeType, OnboardingState.hasDebt, debt)
+            ResultState.last = submitOnboarding(parseMoney(OnboardingState.salary), OnboardingState.incomeType, OnboardingState.hasDebt, debt, spent)
             if (SessionState.token == token) {
                 OnboardingState.sentProfile = profile
             }
@@ -82,7 +92,65 @@ sendOnboardingAndChips(Window w, List<String> fixed, List<String> variable) {
         return
     }
     invalidateFinancialCaches()
+    loadResultCalendar(token)
+    if (SessionState.token != token) {
+        return
+    }
     navigateTo(w, "onb_result")
+}
+
+// Busca o valor por dia para a tela final. Se falhar, a tela mostra "Calcular de novo".
+loadResultCalendar(String token) {
+    try {
+        val raw = getOrThrow("/api/dashboard?period=month")
+        if (SessionState.token == token) {
+            ResultState.dashRaw = raw
+        }
+    } catch (String e) {
+        if (SessionState.token == token) {
+            ResultState.dashRaw = ""
+        }
+    }
+}
+
+retryResultCalendar(Window w) {
+    val token = SessionState.token
+    spawn {
+        loadResultCalendar(token)
+        if (SessionState.token == token && AppState.currentScreen == "onb_result") {
+            mountScreen(w)
+        }
+    }
+}
+
+// Resposta principal do app: quanto dá para gastar por dia e o calendário do mês.
+List<View> resultDailyBlocks(Window w) {
+    var out: List<View> = listOf()
+    if (ResultState.dashRaw == "") {
+        out.add(errorBlock("Não consegui calcular quanto você pode gastar por dia."))
+        out.add(buttonBlock(secondaryButton("Calcular de novo", "btn-result-retry", false, () -> retryResultCalendar(w))))
+        return out
+    }
+    val d = json.decode<DashboardResponse>(ResultState.dashRaw)
+    out.add(tile("result-pulse", "Você pode gastar hoje", brl(displayedPulse(d)), tileHeroValueCss(), "Por dia, até o fim do mês · " + daysRemainingText(d.daysRemaining), dashPulseHeroCss(), tileHeroLabelCss(), tileHeroSubCss()))
+    if (d.priorSpent > 0.0) {
+        out.add(onbSubtitle(spentExplanation(d), "result-spent-explanation"))
+    }
+    out.add(spendingCalendar(d))
+    return out
+}
+
+// A conta por extenso, para a pessoa conferir de onde saiu o valor de hoje.
+String spentExplanation(DashboardResponse d) {
+    val spent = d.totalSpent + d.priorSpent
+    if (spent >= d.salary) {
+        return "Você já gastou " + brl(spent) + " de " + brl(d.salary) + ". Não sobrou saldo para este mês."
+    }
+    var days = String.valueOf(d.daysRemaining) + " dias"
+    if (d.daysRemaining == 1) {
+        days = "1 dia"
+    }
+    return brl(d.salary) + " de salário menos " + brl(spent) + " já gastos, dividido por " + days + "."
 }
 
 Int resultBarWidth() {
@@ -176,6 +244,9 @@ View onbResultScreen(Window w) {
     var text = onbSubtitle(description, "result-description")
 
     var items = listOf(dotsBlock(4), titleBlock(title, text))
+    for (var v in resultDailyBlocks(w)) {
+        items.add(v)
+    }
     if (r != null) {
         var bucketRows: List<View> = listOf()
         var i = 0
