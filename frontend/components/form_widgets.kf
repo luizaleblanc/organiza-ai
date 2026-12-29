@@ -239,7 +239,9 @@ View radioChoiceCard(String label, String id, Bool selected, () -> Void action) 
     } else {
         card.setStyle(radioCardCss())
     }
-    card.bind(Row(listOf(l, radio)))
+    var line = Row(listOf(l, radio))
+    line.setStyle(radioRowCss())
+    card.bind(line)
     card.on("click", action)
     return card
 }
