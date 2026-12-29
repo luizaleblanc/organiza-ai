@@ -154,3 +154,10 @@ Formato de cada entrada:
 - Decisão: criar um workflow do GitHub Actions (gratuito, sem infraestrutura adicional) que faz `GET` periódico em `/actuator/health` da URL de produção no Render, para manter o backend (e por consequência as conexões ativas ao banco) sem ficar ocioso tempo suficiente para provocar desligamento automático.
 - Alternativas consideradas: serviço externo de uptime monitoring (UptimeRobot, cron-job.org) -- descartado por ora em favor de manter tudo dentro do próprio repositório GitHub, sem depender de outra conta/serviço externo.
 - Consequências: reduz o risco de o Aiven (ou o próprio Render, que também hiberna serviços free por inatividade) desligar de novo por falta de tráfego. Não elimina o risco de expiração de trial/plano -- ver ADR-016 sobre a necessidade de confirmar que a instância Aiven está no plano Free permanente, não em um trial com crédito limitado.
+
+## ADR-018: Banco de produção no TiDB Cloud
+
+- Data: 2026-12-29
+- Status: Aceita
+- Decisão: usar TiDB Cloud em vez de Aiven. A URL de conexão usa a porta 4000, exige TLS e não contém usuário nem senha. As credenciais ficam em `KOF_DB_USER` e `KOF_DB_PASSWORD`; o usuário inclui o prefixo da instância.
+- Validação: testes em TiDB 8.5.2 local. A conexão e a operação no TiDB Cloud ainda não foram testadas nesta rodada.

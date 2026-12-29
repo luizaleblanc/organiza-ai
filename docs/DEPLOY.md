@@ -3,9 +3,8 @@
 Este guia cobre o deploy do **backend Kof** (`backend/*.kf`, monólito KofLith) no **Render** via Docker.
 O backend Spring Boot foi removido do repositório (o código está na tag `legacy/java-spring-boot`) e não é mais publicado; o guia antigo dele está no histórico do Git.
 
-> **Estado atual (12/10/2026):** todos os dados ficam no banco (`backend/store.kf`, `kof.orm`). Em produção o banco é
-> **MySQL 8.4 na Aiven** (database `organiza_kof`). A imagem foi construída e testada localmente contra a Aiven: E2E
-> 37/38 (só a #44 falha) e os dados sobrevivem a `docker restart` e a `docker kill`.
+> **Configuração de 29/12/2026:** o banco de produção é TiDB Cloud, compatível com o protocolo MySQL, na porta 4000.
+> O teste desta rodada foi em TiDB 8.5.2 local; não há validação declarada no TiDB Cloud.
 
 ---
 
@@ -16,13 +15,19 @@ O backend Spring Boot foi removido do repositório (o código está na tag `lega
 | `KOF_JWT_SECRET` | **sim** | — | Chave HS256 dos tokens, **mínimo 32 caracteres**. Sem ela, ou curta, o servidor **não sobe**, e a mensagem cita só o nome da variável. É a mesma variável que o runtime do Kof usa no pipeline `auth.*` do `kof.web`. Gere com `openssl rand -hex 32`. |
 | `KOF_JWT_ISSUER` | não | `organiza-ai` | `iss` gravado e exigido nos tokens. Trocar invalida os tokens já emitidos. |
 | `KOF_JWT_AUDIENCE` | não | `organiza-ai-api` | `aud` gravado e exigido nos tokens. |
-| `KOF_DB_URL` | **sim em produção** | H2 em `./data/organiza;WRITE_DELAY=0` (fora de produção) | URL do banco **sem** usuário/senha, ex.: `mysql://<host>:<porta>/organiza_kof?sslMode=trust`. Uma URL com `@` ou `password=` derruba o boot, porque o runtime do Kof imprime a URL em alguns erros. No MySQL em produção, a URL **precisa** de `sslMode=` (`trust`, `verify-ca` ou `verify-full`), ou o boot falha: o `ssl-mode=REQUIRED` do painel da Aiven é ignorado pelo driver MariaDB, e a sessão subiria sem TLS (medido). O backend acrescenta sozinho o `ANSI_QUOTES` que a Query DSL do `kof.orm` exige. Persistência: [spec](../.specs/features/persistence-kof-orm/spec.md). |
-| `KOF_DB_USER` / `KOF_DB_PASSWORD` | conforme o banco | vazio | Credenciais do banco, passadas separadas da URL. |
+| `KOF_DB_URL` | **sim em produção** | H2 em `./data/organiza;WRITE_DELAY=0` (fora de produção) | URL **sem** usuário e senha: `mysql://<host TiDB>:4000/<database>?sslMode=verify-full`. TLS é obrigatório; configure o certificado CA conforme a instância. O backend acrescenta `ANSI_QUOTES` para o `kof.orm`. |
+| `KOF_DB_USER` / `KOF_DB_PASSWORD` | conforme o banco | vazio | Credenciais separadas da URL. O usuário do TiDB Cloud inclui o prefixo da instância fornecido pelo painel. |
 | `KOF_WEB_OUT` | não | `/app/web` na imagem | Pasta do frontend compilado (`kof build frontend --target js`), servida em `/` sem token. Já vem definida no `Dockerfile`: não precisa ser criada no Render. Sem ela, o backend serve só a API e o `/health`. |
-
-Timeouts do banco: em URLs `mysql://` e `mariadb://`, o backend acrescenta `connectTimeout=5000&socketTimeout=8000`, que são parâmetros do MariaDB Connector/J 3.5. Os padrões do driver são 30000 ms e 0 (sem limite). Um valor que já esteja na `KOF_DB_URL` vence. Não é preciso cadastrar variável nova.
 | `KOF_ENV` | não | — | `production` torna `KOF_DB_URL` obrigatória. A imagem Docker já define `KOF_ENV=production`. |
 | `PORT` | não | `3000` | Porta HTTP. O Render injeta a variável sozinho. A imagem Docker define `PORT=8080`. Um valor não numérico derruba o boot. |
+| `KOF_QA` / `KOF_QA_PASSWORD` | só em QA | desligado / sem senha | Habilita rotas de QA fora de produção; a senha de demonstração vem de `KOF_QA_PASSWORD`. |
+| `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` / `OPENAI_TIMEOUT_MS` | não | sem provedor / URL e modelo padrão do backend | Configuram o coach com OpenAI ou provedor compatível. `OPENAI_API_KEY` **é lida** pelo backend Kof; sem ela o chat usa a resposta determinística. |
+| `KOF_SMTP_HOST` / `KOF_SMTP_PORT` / `KOF_SMTP_USER` / `KOF_SMTP_PASSWORD` | não | host e porta padrão; sem credenciais | Envio de e-mail por SMTP com TLS. |
+| `KOF_EMAIL_API_URL` / `KOF_EMAIL_API_KEY` / `KOF_EMAIL_FROM` | não | sem provedor | Provedor HTTP de e-mail e endereço do remetente. |
+| `KOF_APP_BASE_URL` / `KOF_DIGEST_AT` | não | padrão do backend | URL dos links enviados e horário do resumo diário. |
+| `KOF_OUTBOUND_ALLOW_LOCAL_HTTP` | só em teste local | `false` | Permite HTTP de saída apenas para `localhost`/`127.0.0.1` no mock local. |
+
+Em URLs `mysql://` e `mariadb://`, o backend acrescenta `connectTimeout=5000&socketTimeout=8000` se não definidos.
 
 Os nomes `KOF_JWT_*` vêm do `kof.config`: a chave `jwt.secret` é lida da variável `KOF_JWT_SECRET`.
 Nenhum segredo entra na imagem nem no repositório (`.env` está no `.gitignore` e no `.dockerignore`).
@@ -87,8 +92,8 @@ Teste local com H2, sem banco externo: `docker run --rm -p 8080:8080 -e KOF_ENV=
 
    | Variável | Valor |
    |---|---|
-   | `KOF_DB_URL` | `mysql://<host da Aiven>:<porta>/organiza_kof?sslMode=trust` (sem usuário e sem senha; **não** use `ssl-mode=REQUIRED`) |
-   | `KOF_DB_USER` | usuário do serviço MySQL da Aiven |
+   | `KOF_DB_URL` | `mysql://<host TiDB Cloud>:4000/<database>?sslMode=verify-full` (sem usuário e senha; configure o CA da instância) |
+   | `KOF_DB_USER` | usuário do TiDB Cloud com o prefixo da instância |
    | `KOF_DB_PASSWORD` | senha desse usuário (marque como secreta) |
    | `KOF_JWT_SECRET` | valor novo, gerado na hora (`openssl rand -hex 32`), com 32 caracteres ou mais |
    | `KOF_JWT_ISSUER` | `organiza-ai` (opcional; trocar invalida tokens) |
@@ -97,13 +102,13 @@ Teste local com H2, sem banco externo: `docker run --rm -p 8080:8080 -e KOF_ENV=
 
    **Não** cadastre `PORT`: o Render injeta sozinho e o backend lê.
 3. **Health Check Path:** `/health`, sem autenticação. A rota faz `SELECT 1` no banco e, se a conexão tiver caído, tenta reabri-la. Responde `OK` com 200 quando o banco responde e **503** (`{"error":"Banco de dados indisponível."}`) quando não responde. Com o banco fora, o 503 sai na hora se a porta recusa a conexão, e em até ~21 s se o banco fica mudo (medido com `docker pause`). **Consequência:** se o banco ficar fora, o Render vê o health check falhar e **reinicia o serviço**. Nesse caso, o boot sai com código 1 em menos de 10 s, com a mensagem `nao foi possivel conectar ao banco (esquema mysql)`, até o banco voltar. Quando o banco volta, o processo que está no ar reabre a conexão sozinho, sem precisar de reinício. O keep-alive (`.github/workflows/keep-alive.yml`, `curl -f`) também passa a ficar vermelho quando o banco cai.
-4. Na Aiven, se o serviço tiver lista de IPs permitidos, ela precisa aceitar a saída do Render.
+4. No TiDB Cloud, ajuste a lista de IPs permitidos para a saída do serviço de aplicação.
 5. Depois do deploy: `curl -fsS https://<serviço>.onrender.com/health` → `OK`. O log de boot mostra `banco aberto: esquema mysql`.
-6. As variáveis do Spring (`SPRING_DATASOURCE_*`, `OPENAI_API_KEY`, `API_SECURITY_TOKEN_SECRET`) não são lidas pelo
-   backend Kof. Remover do serviço é decisão da usuária.
+6. As variáveis do Spring (`SPRING_DATASOURCE_*`, `API_SECURITY_TOKEN_SECRET`) não são lidas pelo backend Kof.
+   `OPENAI_API_KEY` é lida pelo coach Kof e deve ser mantida se o provedor estiver habilitado.
 
-> **TLS:** `sslMode=trust` cifra a conexão (TLSv1.3, medido) mas não confere o certificado da Aiven. Para conferir,
-> use `sslMode=verify-full&serverSslCert=<CA da Aiven>` (não medido aqui).
+> **TLS:** o TiDB Cloud exige TLS. Use verificação do certificado e do host (`verify-full`) com o CA da instância.
+> O teste em TiDB 8.5.2 desta rodada foi local; a conexão com TiDB Cloud ainda precisa ser validada.
 
 > O serviço que está hoje no Render ainda é o Spring antigo (`/actuator/health`). Trocar para esta imagem é um
 > deploy e depende do ok da usuária.
@@ -123,6 +128,6 @@ trocado. Trocar a URL para `/health`, mudar a frequência ou desativar é decis�
 
 - [ ] `KOF_JWT_SECRET` gerado na hora (nunca um valor de exemplo), com no mínimo 32 caracteres.
 - [x] `docker build` e `docker run` locais + E2E contra o container (12/10/2026, H2 e Aiven).
-- [ ] `KOF_DB_URL` com `sslMode=trust` (ou `verify-full`), e `KOF_DB_USER`/`KOF_DB_PASSWORD` cadastrados no Render.
+- [ ] `KOF_DB_URL` do TiDB Cloud na porta 4000 com TLS, e `KOF_DB_USER`/`KOF_DB_PASSWORD` cadastrados separadamente.
 - [ ] Health check do Render em `/health`.
 - [ ] Keep-alive apontando para a URL nova (decisão da usuária).

@@ -46,9 +46,9 @@ O Organiza AI ajuda a organizar os gastos a partir da renda de cada pessoa, seja
 | Backend | KOF (`kof.web`) sobre a JVM |
 | Frontend | KOF (`kof.ui`) compilado para JavaScript |
 | Ponte do navegador | `frontend/assets/voice_bridge.js`, só para voz e anexos |
-| Banco de dados | MySQL 8.4 em produção; H2 em arquivo no desenvolvimento |
+| Banco de dados | TiDB Cloud em produção; H2 em arquivo no desenvolvimento |
 | IA | OpenAI `gpt-4o-mini`; sem chave configurada, o chat usa respostas determinísticas |
-| Hospedagem | Render (app) e Aiven (banco) |
+| Hospedagem | Aplicação no Render e banco no TiDB Cloud |
 | Compilador | Kof 0.8.1, fixado em [`KOF_VERSION`](KOF_VERSION) |
 
 ## Arquitetura
@@ -87,6 +87,7 @@ O primeiro backend, em Java e Spring Boot, foi substituído. O código dele cont
 O caminho mais simples é o ambiente de QA, que usa banco H2 e dados sintéticos e não acessa a produção. No PowerShell:
 
 ```powershell
+$env:KOF_QA_PASSWORD = "<senha de QA definida para esta execução>"
 .\scripts\qa.ps1 -Rebuild
 ```
 
@@ -94,8 +95,8 @@ O script mostra o endereço e cria duas contas de demonstração:
 
 | Conta | Senha |
 |---|---|
-| `qa@organiza.local` | `Qa@Organiza1` |
-| `qa-novo@organiza.local` | `Qa@Organiza1` |
+| `qa@organiza.local` | Valor de `KOF_QA_PASSWORD` no servidor de QA |
+| `qa-novo@organiza.local` | Valor de `KOF_QA_PASSWORD` no servidor de QA |
 
 Use `-Reset` para recriar os dados e `-Stop` para encerrar. O modo de QA é recusado quando `KOF_ENV=production`.
 
