@@ -125,6 +125,7 @@ flowchart TD
     B["Sua renda é fixa ou variável?"] --> D
     C["Você tem dívidas em atraso?"] --> C2["Qual o valor da sua dívida? (se sim)"]
     S["Você já guarda dinheiro todo mês?"] --> D
+    G1["Você já gastou neste mês? Quanto?"] --> P1["Pulso diário: (salário - gasto do mês) / dias restantes"]
     C2 --> D
     C -->|Não| D
     D -->|1. Dívida e renda >= 1 SM| F[Anti-Dívida 70/10/20]
