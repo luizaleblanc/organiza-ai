@@ -54,9 +54,36 @@ String chatReplyJsonWithInteraction(String userId, String reply, String monthSta
     return json.encode(ChatReply(reply, tier.messagesUsed(), tier.messagesLimit(), interaction))
 }
 
+// Toda resposta que pergunta a caixinha de um gasto leva o cartao BOX_SUGGESTION (null nas demais).
 String chatReplyJson(String userId, String reply, String monthStart) {
-    return chatReplyJsonWithInteraction(userId, reply, monthStart, null)
+    return chatReplyJsonWithInteraction(userId, reply, monthStart, boxSuggestion(userId, reply))
 }
+
+// Do detalhe de um erro so vai para o log o comeco, antes de qualquer valor, SQL ou dado da pessoa.
+String safeLogDetail(String detail) {
+    // O driver do MySQL poe "(conn=N) " antes da mensagem.
+    var text = detail.replaceAll("^\\(conn=[0-9]+\\) *", "").replaceAll("(?s)[\"'(\\[:=\\r\\n].*", "")
+    if (text.length() > 120) {
+        return text.substring(0, 120)
+    }
+    return text
+}
+
+// Erro inesperado de uma rota: a mensagem do banco ou o SQL nunca chegam ao cliente. As mensagens
+// com prefixo conhecido foram escritas pelo app para a pessoa e passam.
+String internalError(String route, String detail, String message) {
+    if (detail.startsWith("Validação da fatura:") || detail.startsWith("PARSE_AMBIGUOUS:") || detail.startsWith("UNAUTHORIZED:")) {
+        return status(500, json.encode(ApiError(detail)))
+    }
+    log.error("erro interno em " + route + ": " + safeLogDetail(detail))
+    return status(500, json.encode(ApiError(message)))
+}
+
+String chatFailedMessage() = "Não consegui processar sua mensagem agora. Tente de novo em instantes."
+
+String confirmFailedMessage() = "Não foi possível confirmar a fatura agora. Tente de novo em instantes."
+
+String imageNotReadMessage() = "Não consegui ler o texto dessa imagem: este servidor não tem como ler a imagem (sem OCR). Envie o PDF com texto selecionável ou digite os gastos. Nada foi gravado."
 
 Int listenPort() {
     var raw = config.env("PORT")
@@ -136,8 +163,7 @@ main() {
 
     app.post("/api/qa/clear-transactions") {
         if (!qaEnabled()) { return qaNotFound() }
-        var targetUser = findUserByEmail("luizaa.fq@gmail.com")
-        if (targetUser == null) { targetUser = findUserByEmail(qaDemoEmail()) }
+        var targetUser = findUserByEmail(qaDemoEmail())
         if (targetUser != null) {
             deleteTransactionsByUserId(targetUser.id)
             var envs = findEnvelopesByUserId(targetUser.id)
@@ -166,12 +192,7 @@ main() {
 
     app.post("/api/qa/notifications/simulate") {
         if (!qaEnabled()) { return qaNotFound() }
-        var demo = findUserByEmail("luizaa.fq@gmail.com")
-        if (demo == null) { demo = findUserByEmail(qaDemoEmail()) }
-        if (demo == null) {
-            var all = findAllUsers()
-            if (all.size > 0) { demo = all.get(0) }
-        }
+        var demo = findUserByEmail(qaDemoEmail())
         if (demo == null) { return status(409, json.encode(ApiError("Nenhum usuário encontrado."))) }
         var day = monthStartIso()
         insertNotificationOnce(demo.id, "ENVELOPE_EXCEEDED", "Você estourou a caixinha Assinaturas", "Você já gastou R$ 360 de R$ 300 em assinaturas (120%). Dá uma olhada antes que aperte o resto do mês.", day + "-sim-exceeded")
@@ -184,12 +205,7 @@ main() {
 
     app.get("/api/qa/notifications/simulate") {
         if (!qaEnabled()) { return qaNotFound() }
-        var demo = findUserByEmail("luizaa.fq@gmail.com")
-        if (demo == null) { demo = findUserByEmail(qaDemoEmail()) }
-        if (demo == null) {
-            var all = findAllUsers()
-            if (all.size > 0) { demo = all.get(0) }
-        }
+        var demo = findUserByEmail(qaDemoEmail())
         if (demo == null) { return status(409, json.encode(ApiError("Nenhum usuário encontrado."))) }
         var day = monthStartIso()
         insertNotificationOnce(demo.id, "ENVELOPE_EXCEEDED", "Você estourou a caixinha Assinaturas", "Você já gastou R$ 360 de R$ 300 em assinaturas (120%). Dá uma olhada antes que aperte o resto do mês.", day + "-sim-exceeded")
@@ -222,7 +238,7 @@ main() {
             }
             var email = req.email.trim().toLowerCase()
             // Limite de tentativas por e-mail (5 por minuto) contra força bruta
-            if ((isProduction() || email != qaOwnerEmail()) && !security.rateLimit("login:" + email, 5, 60)) {
+            if (!security.rateLimit("login:" + emailKey(email), 5, 60)) {
                 return status(429, json.encode(ApiError("Muitas tentativas de login. Tente de novo em 1 minuto.")))
             }
             // Mesma resposta (401) para e-mail inexistente e senha errada: sem enumeracao de usuario
@@ -244,8 +260,8 @@ main() {
                 return status(400, json.encode(ApiError(invalid)))
             }
             var email = req.email.trim().toLowerCase()
-            var existing = findUserByEmail(email)
-            if (existing != null) {
+            // 409 tambem para quem so difere por acento (o banco pode, ou nao, tratar como o mesmo e-mail).
+            if (emailTaken(email) || (emailKey(email) != email && findUserByEmail(emailKey(email)) != null)) {
                 return status(409, json.encode(ApiError("Usuário já cadastrado")))
             }
 
@@ -280,7 +296,7 @@ main() {
         if (!security.rateLimit("forgot-ip:" + clientIpKey(header("X-Forwarded-For")), 10, 3600)) {
             return status(429, json.encode(ApiError("Muitos pedidos de redefinição. Tente de novo mais tarde.")))
         }
-        if (!security.rateLimit("forgot:" + email.toLowerCase(), 3, 3600)) {
+        if (!security.rateLimit("forgot:" + emailKey(email), 3, 3600)) {
             return status(429, json.encode(ApiError("Muitos pedidos de redefinição para este e-mail. Tente de novo mais tarde.")))
         }
         var user = findUserByEmail(email)
@@ -310,7 +326,7 @@ main() {
         }
         // E-mail + código de 6 números: no máximo 5 tentativas por e-mail a cada 30 minutos.
         var resetEmail = req.email.trim().toLowerCase()
-        if (!security.rateLimit("reset-email:" + resetEmail, 5, 1800)) {
+        if (!security.rateLimit("reset-email:" + emailKey(resetEmail), 5, 1800)) {
             return status(429, json.encode(ApiError("Muitas tentativas. Peça um novo código e tente de novo mais tarde.")))
         }
         var owner = findUserByEmail(resetEmail)
@@ -481,7 +497,7 @@ main() {
         } catch (String e) {
             log.warn("falha na leitura de fatura: " + e)
             if (e.startsWith("OCR_UNAVAILABLE:")) {
-                return status(422, json.encode(ApiTypedError(catalogDocumentoIlegivel("enviado"), "OCR_UNAVAILABLE")))
+                return status(422, json.encode(ApiTypedError(imageNotReadMessage(), "OCR_UNAVAILABLE")))
             }
             if (e.startsWith("EXTRACTION_TIMEOUT:")) {
                 return status(408, json.encode(ApiTypedError("A leitura do arquivo demorou mais que o esperado. Tente enviar um arquivo menor ou mais nítido.", "EXTRACTION_TIMEOUT")))
@@ -518,7 +534,9 @@ main() {
             if (e.startsWith("PARSE_AMBIGUOUS:")) {
                 return status(404, json.encode(ApiTypedError(e, "PARSE_AMBIGUOUS")))
             }
-            return status(500, json.encode(ApiError(e)))
+            return internalError("invoices/confirm", e, confirmFailedMessage())
+        } catch (Exception e) {
+            return internalError("invoices/confirm", "" + e, confirmFailedMessage())
         }
     }
 
@@ -550,9 +568,14 @@ main() {
                 return status(408, json.encode(ApiTypedError(e, "EXTRACTION_TIMEOUT")))
             }
             if (e.startsWith("OCR_UNAVAILABLE:")) {
-                return status(422, json.encode(ApiTypedError(e, "OCR_UNAVAILABLE")))
+                return status(422, json.encode(ApiTypedError(imageNotReadMessage(), "OCR_UNAVAILABLE")))
             }
-            return status(400, json.encode(ApiTypedError(e, "INVALID_FILE")))
+            if (e.startsWith("INVALID_FILE:")) {
+                return status(400, json.encode(ApiTypedError(e, "INVALID_FILE")))
+            }
+            return internalError("documents/upload", e, "Não foi possível ler o arquivo agora. Tente de novo em instantes.")
+        } catch (Exception e) {
+            return internalError("documents/upload", "" + e, "Não foi possível ler o arquivo agora. Tente de novo em instantes.")
         }
     }
 
@@ -583,7 +606,12 @@ main() {
             if (e.startsWith("NOT_FOUND:")) {
                 return status(404, json.encode(ApiTypedError(e, "NOT_FOUND")))
             }
-            return status(400, json.encode(ApiTypedError(e, "INVALID_REQUEST")))
+            if (e.startsWith("INVALID_REQUEST:") || e.startsWith("INVALID_CATEGORY:")) {
+                return status(400, json.encode(ApiTypedError(e, "INVALID_REQUEST")))
+            }
+            return internalError("documents/reclassify", e, "Não foi possível classificar agora. Tente de novo em instantes.")
+        } catch (Exception e) {
+            return internalError("documents/reclassify", "" + e, "Não foi possível classificar agora. Tente de novo em instantes.")
         }
     }
 
@@ -611,97 +639,109 @@ main() {
         if (req == null) {
             return status(400, invalidBody())
         }
-        var res = dispatchFinanceIntent(currentUserId(), req)
-        if (res.status() == "UNAUTHORIZED") {
-            return status(403, json.encode(res))
+        try {
+            var res = dispatchFinanceIntent(currentUserId(), req)
+            if (res.status() == "UNAUTHORIZED") {
+                return status(403, json.encode(res))
+            }
+            if (res.status() == "ERROR") {
+                return status(400, json.encode(res))
+            }
+            return json.encode(res)
+        } catch (String e) {
+            return internalError("intents/dispatch", e, confirmFailedMessage())
+        } catch (Exception e) {
+            return internalError("intents/dispatch", "" + e, confirmFailedMessage())
         }
-        if (res.status() == "ERROR") {
-            return status(400, json.encode(res))
-        }
-        return json.encode(res)
     }
 
     app.post("/api/chat/message") {
-        var userId = currentUserId()
-        var chatRaw = body()
-        var msgReq = decodeChatMessageRequest(chatRaw)
-        if (msgReq != null) {
-            var chatSource = parseChatSource(chatRaw)
-            // Limite do plano antes de gravar (legado: enforceCanSendMessage -> 402 {"error": ...});
-            // a mensagem recusada nao e gravada e nao conta no mes.
-            var monthStart = monthStartIso()
-            try {
-                enforceCanSendMessage(userId, monthStart)
-            } catch (String e) {
-                return status(402, json.encode(ApiError(e)))
-            }
-            // Fatura/extrato: resposta deterministica (ANALISAR_FATURA, backend/invoice.kf) ANTES do ramo LLM.
-            // documentId opcional no corpo; sem ele, usa o ultimo documento EM_REVISAO se a mensagem for sobre fatura.
-            // DECLARAR_RESERVA (coach.kf): checklist de destino antes de gravar qualquer saldo.
-            var reserveTurn = reserveDeclarationTurnFor(userId, msgReq.message)
-            if (reserveTurn != null) {
-                return chatReplyJsonWithInteraction(userId, reserveTurn.reply(), monthStart, reserveTurn.interaction())
-            }
-            var exactReply = exactAmountAnswerReply(userId, msgReq.message, monthStart, chatSource)
-            if (exactReply != null) {
-                saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
-                saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(exactReply), nowIso()))
-                return chatReplyJson(userId, exactReply, monthStart)
-            }
-            var invoiceTurn = invoiceChatTurnFor(userId, msgReq.message, chatRaw)
-            if (invoiceTurn != null) {
-                saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
-                saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(invoiceTurn.reply()), nowIso()))
-                return chatReplyJsonWithInteraction(userId, invoiceTurn.reply(), monthStart, invoiceTurn.interaction())
-            }
-            // Coach com OpenAI (coach_llm.kf): a memoria e lida ANTES de gravar a mensagem nova. Se o
-            // provedor falhar (rede, timeout, 4xx/5xx), 503 honesto e nada e gravado: a mensagem nao conta
-            // no limite do plano. Sem OPENAI_API_KEY, a resposta fixa com o pulso (decisao de 19/10).
-            if (llmConfigured()) {
-                var user = findUserById(userId)
-                if (user == null) {
-                    return status(404, json.encode(ApiError("Usuário não encontrado.")))
-                }
-                var isRealOpenAi = openAiBaseUrl() == "https://api.openai.com/v1"
-                var msgLower = msgReq.message.trim().toLowerCase()
-                var detIntent = planChatIntentDeterministic(msgReq.message).intencao()
-                var isDetExpense = detIntent == "registrar_gasto" || (!msgLower.contains("?") && parseChatAmountPart(msgLower) > 0.0 && (classifyChatExpenseCategory(msgLower) != Category.OTHER || msgLower.contains(" em ") || msgLower.contains(" no ") || msgLower.contains(" na ") || msgLower.contains(" com ")))
-                if (isRealOpenAi && (detIntent == "fora_de_escopo" || detIntent == "auditar_fatura" || detIntent == "gerenciar_caixinha" || isDetExpense || isAmbiguousBillPaymentOrPersonalPix(userId, msgLower))) {
-                    saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
-                    var safeReply = coachReplyOfflineWithSource(userId, msgReq.message, monthStart, chatSource)
-                    saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(safeReply), nowIso()))
-                    return chatReplyJson(userId, safeReply, monthStart)
-                }
-                var answer = ""
-                var llmFailed = false
+        try {
+            var userId = currentUserId()
+            var chatRaw = body()
+            var msgReq = decodeChatMessageRequest(chatRaw)
+            if (msgReq != null) {
+                var chatSource = parseChatSource(chatRaw)
+                // Limite do plano antes de gravar (legado: enforceCanSendMessage -> 402 {"error": ...});
+                // a mensagem recusada nao e gravada e nao conta no mes.
+                var monthStart = monthStartIso()
                 try {
-                    answer = askCoachWithSource(user, msgReq.message, chatSource)
+                    enforceCanSendMessage(userId, monthStart)
                 } catch (String e) {
-                    llmFailed = true
+                    return status(402, json.encode(ApiError(e)))
                 }
-                if (llmFailed) {
-                    if (isRealOpenAi) {
-                        saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
-                        var fbReply = coachReplyOfflineWithSource(userId, msgReq.message, monthStart, chatSource)
-                        saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(fbReply), nowIso()))
-                        return chatReplyJson(userId, fbReply, monthStart)
+                // Fatura/extrato: resposta deterministica (ANALISAR_FATURA, backend/invoice.kf) ANTES do ramo LLM.
+                // documentId opcional no corpo; sem ele, usa o ultimo documento EM_REVISAO se a mensagem for sobre fatura.
+                // DECLARAR_RESERVA (coach.kf): checklist de destino antes de gravar qualquer saldo.
+                var reserveTurn = reserveDeclarationTurnFor(userId, msgReq.message)
+                if (reserveTurn != null) {
+                    return chatReplyJsonWithInteraction(userId, reserveTurn.reply(), monthStart, reserveTurn.interaction())
+                }
+                var exactReply = exactAmountAnswerReply(userId, msgReq.message, monthStart, chatSource)
+                if (exactReply != null) {
+                    saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
+                    saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(exactReply), nowIso()))
+                    return chatReplyJson(userId, exactReply, monthStart)
+                }
+                var invoiceTurn = invoiceChatTurnFor(userId, msgReq.message, chatRaw)
+                if (invoiceTurn != null) {
+                    saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
+                    saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(invoiceTurn.reply()), nowIso()))
+                    return chatReplyJsonWithInteraction(userId, invoiceTurn.reply(), monthStart, invoiceTurn.interaction())
+                }
+                // Coach com OpenAI (coach_llm.kf): a memoria e lida ANTES de gravar a mensagem nova. Se o
+                // provedor falhar (rede, timeout, 4xx/5xx), 503 honesto e nada e gravado: a mensagem nao conta
+                // no limite do plano. Sem OPENAI_API_KEY, a resposta fixa com o pulso (decisao de 19/10).
+                if (llmConfigured()) {
+                    var user = findUserById(userId)
+                    if (user == null) {
+                        return status(404, json.encode(ApiError("Usuário não encontrado.")))
                     }
-                    return status(503, json.encode(ApiError("O coach está indisponível no momento. Tente de novo em instantes.")))
+                    var isRealOpenAi = openAiBaseUrl() == "https://api.openai.com/v1"
+                    var msgLower = msgReq.message.trim().toLowerCase()
+                    var detIntent = planChatIntentDeterministic(msgReq.message).intencao()
+                    var isDetExpense = detIntent == "registrar_gasto" || (!msgLower.contains("?") && parseChatAmountPart(msgLower) > 0.0 && (classifyChatExpenseCategory(msgLower) != Category.OTHER || msgLower.contains(" em ") || msgLower.contains(" no ") || msgLower.contains(" na ") || msgLower.contains(" com ")))
+                    if (isRealOpenAi && (detIntent == "fora_de_escopo" || detIntent == "auditar_fatura" || detIntent == "gerenciar_caixinha" || isDetExpense || isAmbiguousBillPaymentOrPersonalPix(userId, msgLower))) {
+                        saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
+                        var safeReply = coachReplyOfflineWithSource(userId, msgReq.message, monthStart, chatSource)
+                        saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(safeReply), nowIso()))
+                        return chatReplyJson(userId, safeReply, monthStart)
+                    }
+                    var answer = ""
+                    var llmFailed = false
+                    try {
+                        answer = askCoachWithSource(user, msgReq.message, chatSource)
+                    } catch (String e) {
+                        llmFailed = true
+                    }
+                    if (llmFailed) {
+                        if (isRealOpenAi) {
+                            saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
+                            var fbReply = coachReplyOfflineWithSource(userId, msgReq.message, monthStart, chatSource)
+                            saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(fbReply), nowIso()))
+                            return chatReplyJson(userId, fbReply, monthStart)
+                        }
+                        return status(503, json.encode(ApiError("O coach está indisponível no momento. Tente de novo em instantes.")))
+                    }
+                    saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
+                    saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(answer), nowIso()))
+                    return chatReplyJson(userId, answer, monthStart)
                 }
+
+                // ids gerados pelo banco (PERS-06/07); createdAt = instante real (issue #44)
                 saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
-                saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, clipForHistory(answer), nowIso()))
-                return chatReplyJson(userId, answer, monthStart)
+
+                var reply = coachReplyOfflineWithSource(userId, msgReq.message, monthStart, chatSource)
+                saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, reply, nowIso()))
+
+                return chatReplyJson(userId, reply, monthStart)
             }
-
-            // ids gerados pelo banco (PERS-06/07); createdAt = instante real (issue #44)
-            saveChatMessage(ChatMessageEntity("", userId, ChatRole.USER, msgReq.message, nowIso()))
-
-            var reply = coachReplyOfflineWithSource(userId, msgReq.message, monthStart, chatSource)
-            saveChatMessage(ChatMessageEntity("", userId, ChatRole.ASSISTANT, reply, nowIso()))
-
-            return chatReplyJson(userId, reply, monthStart)
+            return status(400, invalidBody())
+        } catch (String e) {
+            return internalError("chat/message", e, chatFailedMessage())
+        } catch (Exception e) {
+            return internalError("chat/message", "" + e, chatFailedMessage())
         }
-        return status(400, invalidBody())
     }
 
     // Historico do chat do usuario do token (L4): ?page=&limit= (ou ?offset=), padrao 50, teto 100.
@@ -1131,8 +1171,7 @@ main() {
         app.get("/qa/mobile/boas-vindas") { return qaIndexForShortcut(webOut, buildTag, "welcome", false) }
         app.get("/qa/reset-all") {
             if (!qaEnabled()) { return qaNotFound() }
-            var targetUser = findUserByEmail("luizaa.fq@gmail.com")
-            if (targetUser == null) { targetUser = findUserByEmail(qaDemoEmail()) }
+            var targetUser = findUserByEmail(qaDemoEmail())
             if (targetUser != null) {
                 deleteChatMessagesByUserId(targetUser.id)
                 deleteTransactionsByUserId(targetUser.id)
@@ -1304,8 +1343,8 @@ String qaScreenModule(String webOut, String screen, Bool mobile) {
     return module
 }
 
-// O app nasce Mobile (AppState.isDesktop = false): o bundle ja serve como esta (issue #48).
-// Se o padrao voltar a ser Desktop, a troca abaixo continua valendo.
+// O app nasce Desktop (AppState.isDesktop = true); o celular recebe este bundle com a troca (issue #48).
+// Se o padrao voltar a ser Mobile, o bundle ja serve como esta.
 String mobileViewportModule(String module) {
     var mobile = "static isDesktop = 0;"
     if (module.contains(mobile)) {
@@ -1337,14 +1376,7 @@ String viewportModule(String webOut, Bool mobile, Bool dev) {
 
 String qaIndexForShortcut(String webOut, String tag, String screen, Bool desktop) {
     if (!qaEnabled()) { return qaNotFound() }
-    var demo = findUserByEmail("luizaa.fq@gmail.com")
-    if (demo == null) {
-        demo = findUserByEmail(qaDemoEmail())
-    }
-    if (demo == null) {
-        var all = findAllUsers()
-        if (all.size > 0) { demo = all.get(0) }
-    }
+    var demo = findUserByEmail(qaDemoEmail())
     if (demo == null) { return status(409, json.encode(ApiError("Execute POST /api/qa/seed primeiro."))) }
     setKofUiDocumentHeaders()
     setHeader("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -1381,14 +1413,7 @@ setKofUiDocumentHeaders() {
 }
 
 String qaAuthenticatedModule(String webOut, String screen, Bool desktop) {
-    var demo = findUserByEmail("luizaa.fq@gmail.com")
-    if (demo == null) {
-        demo = findUserByEmail(qaDemoEmail())
-    }
-    if (demo == null) {
-        var all = findAllUsers()
-        if (all.size > 0) { demo = all.get(0) }
-    }
+    var demo = findUserByEmail(qaDemoEmail())
     if (demo == null) { throw "Conta de QA ausente" }
     var module = readWebFile(webOut, "Default.mjs")
     var startup = "(core_AppState.currentScreen = \"welcome\");\n    applyViewport(window);"
@@ -1408,7 +1433,7 @@ String indexInlineCss(String webOut, Bool mobile) {
     var end = html.indexOf("</style>")
     if (start >= 0 && end > start) {
         var css = html.substring(start + 7, end)
-        css = css + "\n#kof-titlebar,#kof-status{display:none!important}html,body{background:#0A0D18}#kof-root{padding:0;gap:0;overflow:hidden;background:#0A0D18}.kof-window{padding:0;border:0;border-radius:0;min-height:100%;background:#0A0D18}html{font-size:clamp(14px,calc(0.6vw + 8.32px),24px)}"
+        css = css + "\n#kof-titlebar,#kof-status{display:none!important}html,body{background:#0A0D18}#kof-root{padding:0;gap:0;overflow:hidden;background:#0A0D18}.kof-window{padding:0;border:0;border-radius:0;min-height:100%;background:#0A0D18}html{font-size:clamp(14px,calc(0.6vw + 8.32px),24px)}@media (max-width: 600px){html{font-size:16px}}"
         if (mobile) {
             css = css + "\nhtml{font-size:16px}"
         }

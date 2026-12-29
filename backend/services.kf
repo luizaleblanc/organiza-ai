@@ -41,13 +41,17 @@ record BucketSummaryDTO(String name, Int percentage, Double amount)
 // WORKAROUND: json.decode<T> com campo enum = argument type mismatch (repro j2; issue upstream
 // pendente). `category` chega como String e o handler converte com Category.valueOf.
 // Remover quando corrigido (voltar para `Category category`).
-record PersistTransactionInput(String description, Long amount, String category, String currency, String? envelopeId)
+record PersistTransactionInput(String description, Double amount, String category, String currency, String? envelopeId)
 
 // Corpo de POST /api/transactions; null = invalido (400). Ver decodeLoginRequest em models.kf.
 PersistTransactionInput? decodePersistTransactionInput(String raw) {
     try {
         var req = json.decode<PersistTransactionInput>(raw)
         if (req.description() == null || req.category() == null || req.currency() == null) {
+            return null
+        }
+        // Valor positivo que arredonda para zero centavo nao e um gasto.
+        if (req.amount() > 0.0 && toCents(req.amount()) <= 0) {
             return null
         }
         return req
@@ -873,8 +877,7 @@ EnvelopeEntity? knownExpenseEnvelope(String userId, String subject, Category cat
 }
 
 Bool isCategorySubject(String subject, Category category) {
-    var key = envelopeNameKey(subject)
-    return key == envelopeNameKey(categoryLabel(category)) || (category == Category.AUTO && key == "combustivel")
+    return envelopeNameKey(subject) == envelopeNameKey(categoryLabel(category))
 }
 
 // Gasto mais novo do chat com este assunto e ainda sem caixinha. null = nada a escolher.
@@ -897,16 +900,22 @@ TransactionEntity? latestBoxlessExpense(String userId, String subject) {
 
 // O transaction {} fica numa funcao propria, como em insertTransactionAndSpend. O "envelopeId = 0" no
 // UPDATE e a leitura com a ficha do lock impedem somar o mesmo gasto duas vezes.
-void moveExpenseToBoxOn(String tx, TransactionEntity expense, String userId, String envId) {
+Bool moveExpenseToBoxOn(String tx, TransactionEntity expense, String userId, String envId) {
     var user = findUserById(userId)
+    var moved = false
     transaction {
-        db.execute(tx, "UPDATE \"transactionrow\" SET \"envelopeId\" = ? WHERE \"id\" = ? AND \"userId\" = ? AND \"envelopeId\" = 0", envId.toLong(), expense.id.toLong(), userId.toLong())
-        addEnvelopeSpentCentsOn(tx, userId, envId, expense.amountCents)
-        if (user != null) {
-            var moved = TransactionEntity(expense.id, expense.description, expense.amountCents, expense.category, expense.currency, userId, expense.bucket, expense.source, expense.createdAt, envId)
-            syncOnboardingControlSpentOn(tx, moved, user)
+        var locked = db.query<TransactionRow>(tx, "SELECT * FROM \"transactionrow\" WHERE \"id\" = ? AND \"userId\" = ? FOR UPDATE", expense.id.toLong(), userId.toLong())
+        if (!locked.isEmpty() && locked.get(0).envelopeId() == 0) {
+            db.execute(tx, "UPDATE \"transactionrow\" SET \"envelopeId\" = ? WHERE \"id\" = ? AND \"userId\" = ? AND \"envelopeId\" = 0", envId.toLong(), expense.id.toLong(), userId.toLong())
+            addEnvelopeSpentCentsOn(tx, userId, envId, expense.amountCents)
+            moved = true
+            if (user != null) {
+                var movedExpense = TransactionEntity(expense.id, expense.description, expense.amountCents, expense.category, expense.currency, userId, expense.bucket, expense.source, expense.createdAt, envId)
+                syncOnboardingControlSpentOn(tx, movedExpense, user)
+            }
         }
     }
+    return moved
 }
 
 // false = o gasto ja tinha caixinha (botao tocado duas vezes).
@@ -919,13 +928,12 @@ Bool attachExpenseToBox(String userId, String subject, String envId) {
         }
         var tx = txConnection()
         try {
-            moveExpenseToBoxOn(tx, expense, userId, envId)
+            return moveExpenseToBoxOn(tx, expense, userId, envId)
         } catch (String e) {
             dropTxConnection()
             log.warn("transacao desfeita (rollback)")
             throw "Não foi possível guardar o gasto na caixinha."
         }
-        return true
     } finally {
         DbConn.lock.send(token)
     }
@@ -1202,7 +1210,10 @@ TransactionEntity invoiceItemToEntity(String userId, InvoiceConfirmItem item) {
 
 record InvoiceConfirmTraceItem(String description, Double amount, String category, String documentId, Int sourcePage, Int sourceLine, String externalRef, String? txDate, String? envelopeId)
 record InvoiceTraceRowInput(TransactionEntity txEntity, String? documentId, Int? sourcePage, Int? sourceLine, String? externalRef)
-record InvoiceTraceBatchEntry(TransactionWithProvenance item, Bool inserted)
+record InvoiceTraceBatchEntry(TransactionWithProvenance item, Bool inserted, Bool repeated)
+// saved = gravados agora ou ja gravados por este documento; repeated = ja importados de outro arquivo (nao
+// regravados); inserted = quantos entraram agora.
+record InvoiceTraceOutcome(List<TransactionOutput> saved, List<TransactionOutput> repeated, Int inserted)
 
 String? invoiceTraceItemError(InvoiceConfirmTraceItem item, Int index) {
     if (item == null || item.amount() == null) {
@@ -1212,11 +1223,9 @@ String? invoiceTraceItemError(InvoiceConfirmTraceItem item, Int index) {
 }
 
 String? invoiceTraceItemsError(List<InvoiceConfirmTraceItem> items) {
+    // Sem teto de quantidade: os itens saem do documento lido e todos entram na mesma transacao do banco.
     if (items.size == 0) {
         return "Nenhum item para gravar."
-    }
-    if (items.size > invoiceConfirmMaxItems()) {
-        return "Itens demais (máximo de " + invoiceConfirmMaxItems() + " por chamada)."
     }
     var i = 0
     while (i < items.size) {
@@ -1229,45 +1238,128 @@ String? invoiceTraceItemsError(List<InvoiceConfirmTraceItem> items) {
     return null
 }
 
+// A caixinha nao e resolvida aqui: so depois de saber, ja com a trava, que o item sera gravado.
 InvoiceTraceRowInput invoiceTraceItemToInput(String userId, InvoiceConfirmTraceItem item) {
     var category = Category.valueOf(item.category())
-    var envId = resolveEnvelopeId(userId, item.envelopeId(), category)
     var createdAtIso = nowIso()
     var rawTxDate = item.txDate()
     if (rawTxDate != null && rawTxDate.trim().length() >= 10) {
         createdAtIso = rawTxDate.trim()
     }
-    var txObj = TransactionEntity("", item.description().trim(), toCents(item.amount()), category, "BRL", userId, null, Source.INVOICE, createdAtIso, envId)
+    var txObj = TransactionEntity("", item.description().trim(), toCents(item.amount()), category, "BRL", userId, null, Source.INVOICE, createdAtIso, item.envelopeId())
     return InvoiceTraceRowInput(txObj, cleanOptionalText(item.documentId()), intOrNull(item.sourcePage()), intOrNull(item.sourceLine()), cleanOptionalText(item.externalRef()))
 }
 
-List<InvoiceTraceBatchEntry> insertInvoiceTraceBatch(String tx, List<InvoiceTraceRowInput> rows, String userId) {
+// O mesmo gasto em arquivos diferentes: dia, valor e descricao.
+String invoicePurchaseKey(String description, Long amountCents, String day) {
+    return day + "|" + amountCents + "|" + description.trim().toLowerCase().replaceAll("\\s+", " ")
+}
+
+String invoiceItemDay(InvoiceConfirmTraceItem item) {
+    var date = item.txDate()
+    if (date != null && date.trim().length() >= 10) {
+        return date.trim().substring(0, 10)
+    }
+    return ""
+}
+
+// Item ja gravado (mesmo externalRef) ou ja importado de outro arquivo; null = gravar. A enesima compra igual
+// do documento so e repetida se ja existirem n compras iguais vindas de fora dele.
+InvoiceTraceBatchEntry? existingInvoiceEntry(InvoiceConfirmTraceItem item, List<InvoiceConfirmTraceItem> documentItems, List<TransactionRow> existing) {
+    for (var row in existing) {
+        if (nullToText(row.externalRef()) == item.externalRef()) {
+            return InvoiceTraceBatchEntry(transactionWithProvenanceFromRow(row), false, false)
+        }
+    }
+    var day = invoiceItemDay(item)
+    if (day == "" || item.documentId() == "") {
+        return null
+    }
+    var key = invoicePurchaseKey(item.description(), toCents(item.amount()), day)
+    var rank = 0
+    var found = false
+    var documentRefs: List<String> = listOf()
+    for (var other in documentItems) {
+        documentRefs.add(other.externalRef())
+        if (other.externalRef() == item.externalRef()) {
+            found = true
+        }
+        if (!found && invoicePurchaseKey(other.description(), toCents(other.amount()), invoiceItemDay(other)) == key) {
+            rank = rank + 1
+        }
+    }
+    var same = 0
+    for (var row in existing) {
+        // Linha antiga do mesmo documento (referencia de outro formato) vale mesmo com outra data.
+        var rowDay = day
+        if (nullToText(row.documentId()) != item.documentId() && row.createdAt().length() >= 10) {
+            rowDay = row.createdAt().substring(0, 10)
+        }
+        if (row.source() == Source.INVOICE.name() && !documentRefs.contains(nullToText(row.externalRef())) && invoicePurchaseKey(row.description(), row.amountCents(), rowDay) == key) {
+            if (same == rank) {
+                return InvoiceTraceBatchEntry(transactionWithProvenanceFromRow(row), false, nullToText(row.documentId()) != item.documentId())
+            }
+            same = same + 1
+        }
+    }
+    return null
+}
+
+// Trava a conta ate o commit: duas confirmacoes do mesmo usuario, mesmo em instancias diferentes, entram uma de
+// cada vez. A leitura dos gastos tambem trava porque o TiDB, sem FOR UPDATE, le o instantaneo do BEGIN.
+List<InvoiceTraceBatchEntry> insertInvoiceTraceBatch(String tx, List<InvoiceTraceRowInput> rows, List<InvoiceConfirmTraceItem> items, List<InvoiceConfirmTraceItem> documentItems, String userId) {
     var user = findUserById(userId)
+    var uid = userId.toLong()
     var result: List<InvoiceTraceBatchEntry> = listOf()
     transaction {
-        for (var item in rows) {
-            var extRef = nullToText(item.externalRef)
-            var existing = findTransactionWithProvenanceByUserAndExternalRefOn(tx, userId, extRef)
-            if (existing != null) {
-                result.add(InvoiceTraceBatchEntry(existing, false))
+        db.query(tx, "SELECT \"id\" FROM \"userrow\" WHERE \"id\" = ? FOR UPDATE", uid)
+        var existing = db.query<TransactionRow>(tx, "SELECT * FROM \"transactionrow\" WHERE \"userId\" = ? ORDER BY \"id\" FOR UPDATE", uid)
+        var found: Map<Int, InvoiceTraceBatchEntry> = mapOf()
+        // Todas as caixinhas antes da primeira gravacao: elas sao criadas pela conexao principal.
+        var boxes: Map<Int, String> = mapOf()
+        var i = 0
+        while (i < rows.size) {
+            var already = existingInvoiceEntry(items.get(i), documentItems, existing)
+            if (already != null) {
+                found.put(i, already)
             } else {
-                var savedEntity = insertTransactionWithProvenanceOn(tx, item.txEntity, item.documentId, item.sourcePage, item.sourceLine, item.externalRef)
-                var savedProv = TransactionWithProvenance(savedEntity, item.documentId, item.sourcePage, item.sourceLine, item.externalRef)
-                result.add(InvoiceTraceBatchEntry(savedProv, true))
-                var envId = item.txEntity.envelopeId
+                var candidate = rows.get(i).txEntity
+                var category = Category.valueOf(items.get(i).category())
+                var envId = resolveEnvelopeId(userId, candidate.envelopeId, category)
                 if (envId != null) {
-                    addEnvelopeSpentCentsOn(tx, userId, envId, item.txEntity.amountCents)
+                    boxes.put(i, envId)
+                }
+            }
+            i = i + 1
+        }
+        var j = 0
+        while (j < rows.size) {
+            var already = found.get(j)
+            if (already != null) {
+                result.add(already)
+            } else {
+                var item = rows.get(j)
+                var base = item.txEntity
+                var envId: String? = textOrNull(boxes.getOrDefault(j, ""))
+                var toSave = TransactionEntity("", base.description, base.amountCents, base.category, base.currency, userId, null, base.source, base.createdAt, envId)
+                var savedEntity = insertTransactionWithProvenanceOn(tx, toSave, item.documentId, item.sourcePage, item.sourceLine, item.externalRef)
+                var savedProv = TransactionWithProvenance(savedEntity, item.documentId, item.sourcePage, item.sourceLine, item.externalRef)
+                result.add(InvoiceTraceBatchEntry(savedProv, true, false))
+                if (envId != null) {
+                    addEnvelopeSpentCentsOn(tx, userId, envId, toSave.amountCents)
                 }
                 if (user != null) {
                     syncOnboardingControlSpentOn(tx, savedEntity, user)
                 }
             }
+            j = j + 1
         }
     }
     return result
 }
 
-List<TransactionOutput> confirmInvoiceItemsWithTraceability(String userId, List<InvoiceConfirmTraceItem> items) {
+// documentItems = todos os itens confirmaveis do documento, mesmo os que nao foram selecionados agora.
+InvoiceTraceOutcome confirmInvoiceItemsWithTraceability(String userId, List<InvoiceConfirmTraceItem> items, List<InvoiceConfirmTraceItem> documentItems) {
     var err = invoiceTraceItemsError(items)
     if (err != null) {
         throw "Validação da fatura: " + err
@@ -1276,13 +1368,29 @@ List<TransactionOutput> confirmInvoiceItemsWithTraceability(String userId, List<
     var entries: List<InvoiceTraceBatchEntry> = listOf()
     var token = DbConn.lock.receive()
     try {
-        var tx = txConnection()
-        try {
-            entries = insertInvoiceTraceBatch(tx, rows, userId)
-        } catch (String e) {
-            dropTxConnection()
-            log.warn("lote rastreavel da fatura desfeito (rollback)")
-            throw "Não foi possível gravar os itens da fatura."
+        // Espera de trava estourada ou impasse com outra instancia: o rollback desfez tudo, tenta de novo.
+        var attempt = 0
+        var done = false
+        while (!done) {
+            attempt = attempt + 1
+            var failed = false
+            try {
+                var tx = txConnection()
+                entries = insertInvoiceTraceBatch(tx, rows, items, documentItems, userId)
+                done = true
+            } catch (String e) {
+                failed = true
+            } catch (Exception e) {
+                failed = true
+            }
+            if (failed) {
+                dropTxConnection()
+                log.warn("lote rastreavel da fatura desfeito (rollback)")
+                if (attempt >= 5) {
+                    throw "Não foi possível gravar os itens da fatura."
+                }
+                time.sleep(200 * attempt)
+            }
         }
     } finally {
         DbConn.lock.send(token)
@@ -1291,7 +1399,9 @@ List<TransactionOutput> confirmInvoiceItemsWithTraceability(String userId, List<
     if (!newlyInserted.isEmpty()) {
         notifyBatchEnvelopeCrossings(userId, newlyInserted)
     }
-    return entries.map((e: InvoiceTraceBatchEntry) -> transactionWithProvenanceToOutput(e.item))
+    var saved = entries.filter((e: InvoiceTraceBatchEntry) -> !e.repeated).map((e: InvoiceTraceBatchEntry) -> transactionWithProvenanceToOutput(e.item))
+    var repeated = entries.filter((e: InvoiceTraceBatchEntry) -> e.repeated).map((e: InvoiceTraceBatchEntry) -> transactionWithProvenanceToOutput(e.item))
+    return InvoiceTraceOutcome(saved, repeated, newlyInserted.size)
 }
 
 // =========================================================

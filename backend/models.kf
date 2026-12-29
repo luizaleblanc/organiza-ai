@@ -796,11 +796,6 @@ Category? categoryOrNull(String? raw) {
     }
 }
 
-// Caixinha livre = nome que nao e o de uma Category (as automaticas nao podem ser renomeadas).
-Bool isFreeEnvelopeName(String name) {
-    return categoryOrNull(name) == null
-}
-
 // A caixinha do usuario com esse nome (comparacao normalizada), exceto a de id `exceptId`; nenhuma = null.
 EnvelopeEntity? findEnvelopeByName(String userId, String name, String exceptId) {
     var key = envelopeNameKey(name)

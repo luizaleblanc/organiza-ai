@@ -683,6 +683,49 @@ Int mentionedNameLength(EnvelopeEntity env, String textKey) {
     return 0
 }
 
+// Caixinha cujo nome abre o trecho depois de "caixinha" ("Pet em ração" = "Pet"); o nome mais longo ganha.
+EnvelopeEntity? findEnvelopeAtStart(String userId, String text) {
+    var key = envelopeNameKey(text) + " "
+    var matches = findEnvelopesByUserId(userId).filter((e: EnvelopeEntity) -> key.startsWith(envelopeNameKey(envelopeDisplayName(e)) + " ") || key.startsWith(envelopeNameKey(e.categoryName) + " "))
+    if (matches.isEmpty()) {
+        return null
+    }
+    var best = matches.get(0)
+    for (var env in matches) {
+        if (envelopeNameKey(envelopeDisplayName(env)).length() > envelopeNameKey(envelopeDisplayName(best)).length()) {
+            best = env
+        }
+    }
+    return best
+}
+
+// A caixinha e o destino do gasto quando o assunto e o nome dela, ou quando o nome vem depois de "na",
+// "no", "em", "pra"... Em "lavagem de carro", "carro" so qualifica o assunto.
+Bool isEnvelopeAsDestination(EnvelopeEntity env, String lowerPart, String subject) {
+    var text = envelopeNameKey(lowerPart.replaceAll("[.,!?;]+", " "))
+    for (var name in listOf(envelopeNameKey(envelopeDisplayName(env)), envelopeNameKey(env.categoryName))) {
+        if (envelopeNameKey(subject) == name) {
+            return true
+        }
+        for (var prep in listOf("na", "no", "nas", "nos", "em", "num", "numa", "pra", "pro", "para", "com")) {
+            for (var article in listOf(" ", " a ", " o ", " as ", " os ", " minha ", " meu ")) {
+                if (hasWholeWord(text, prep + article + name)) {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
+// A caixinha encontrada na frase so fica quando e o destino dito; senao, nenhuma.
+EnvelopeEntity? asDestination(EnvelopeEntity? env, String lowerPart, String subject) {
+    if (env != null && isEnvelopeAsDestination(env, lowerPart, subject)) {
+        return env
+    }
+    return null
+}
+
 // Tira da frase os numeros que nao sao dinheiro: data ("dia 10-12", "10/12", "em 10-12", "10 de dezembro"),
 // parcela ("3x", "em 3 vezes", "parcela 3/10") e hora ("14h", "das 10 às 12"). Numero seguido de "reais"
 // nunca sai. "30-40" sem "dia" nem "em" antes continua na frase: e faixa de valor.
@@ -719,11 +762,180 @@ String withoutDatesAndInstallments(String text) {
     return t.replaceAll("\\s+", " ").trim()
 }
 
+// ---------- "2 mil", "2,5 mil", "2k", "1 milhão" ----------
+// O multiplicador faz parte do valor. Onde a conta e certa, a frase e reescrita com o valor em algarismos
+// (conta em inteiros); onde nao e, o multiplicador fica na frase e quem registra pergunta.
+
+// Palavra sem "R$" na frente e sem pontuacao no fim.
+String bareAmountWord(String word) {
+    return word.toLowerCase().replaceAll("^(r\\$|\\$)", "").replaceAll("[.,!?;:)\"']+$", "")
+}
+
+Int multiplierValue(String word) {
+    if (word == "mil" || word == "k") {
+        return 1000
+    }
+    if (word == "milhão" || word == "milhao" || word == "milhões" || word == "milhoes") {
+        return 1000000
+    }
+    return 0
+}
+
+Bool isNumberWord(String word) {
+    return listOf("um", "uma", "dois", "duas", "três", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "treze", "quatorze", "catorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove", "vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa", "cem", "cento", "duzentos", "trezentos", "quatrocentos", "quinhentos", "seiscentos", "setecentos", "oitocentos", "novecentos").contains(word)
+}
+
+// O que pode completar um "mil" depois do "e": "mil e 500", "mil e meio", "mil e duzentos".
+Bool isAmountTail(String word) {
+    return word.matches("[0-9].*") || word == "meio" || word == "meia" || isNumberWord(word)
+}
+
+// O que vem depois do multiplicador nao muda o valor. "2 mil parafusos" e "2 mil e 500" ficam de fora.
+Bool multiplierFollowerOk(String[] words, Int last) {
+    if (last + 1 >= words.length || words[last].matches(".*[.,!?;:]")) {
+        return true
+    }
+    var next = bareAmountWord(words[last + 1])
+    if (next == "e") {
+        return last + 2 >= words.length || !isAmountTail(bareAmountWord(words[last + 2]))
+    }
+    return listOf("reais", "real", "conto", "contos", "pila", "pilas", "no", "na", "nos", "nas", "em", "num", "numa", "com", "de", "do", "da", "dos", "das", "pra", "pro", "para", "pelo", "pela", "por", "hoje", "ontem", "anteontem", "agora", "dia", "ou", "a", "até", "ate", "que", "mas", "guardado", "guardados", "guardada", "guardadas", "investido", "investidos", "investida", "aplicado", "aplicados").contains(next)
+}
+
+// "k" so e dinheiro onde se espera um valor: "gastei 2k" sim, "tv 4k" nao.
+Bool isThousandKPosition(String[] words, Int first, Int last) {
+    if (first == 0 || words[first].toLowerCase().startsWith("r$")) {
+        return true
+    }
+    if (last + 1 < words.length && isCurrencyWord(bareAmountWord(words[last + 1]))) {
+        return true
+    }
+    return listOf("gastei", "gasto", "gastamos", "paguei", "pagamos", "custou", "foi", "deu", "por", "r$", "e", "ou", "uns", "umas", "quase", "registra", "registre", "lança", "lanca", "coloca", "coloque", "anota").contains(words[first - 1].toLowerCase())
+}
+
+String expandAmountWords(String text) {
+    var words = text.replaceAll("\\s+", " ").trim().split(" ")
+    var out: List<String> = listOf()
+    var i = 0
+    while (i < words.length) {
+        var word = words[i]
+        var bare = bareAmountWord(word)
+        var number = ""
+        var unit = ""
+        var last = i
+        if (bare.matches("[0-9][0-9.,]*(mil|milhão|milhao|milhões|milhoes|k)")) {
+            number = bare.replaceAll("[^0-9.,].*$", "")
+            unit = bare.substring(number.length())
+        } else if (i + 1 < words.length && bare.matches("[0-9][0-9.,]*") && word.toLowerCase().endsWith(bare) && multiplierValue(bareAmountWord(words[i + 1])) > 0) {
+            number = bare
+            unit = bareAmountWord(words[i + 1])
+            last = i + 1
+        }
+        var mult = multiplierValue(unit)
+        if (mult > 0 && number.matches("[0-9]{1,3}([.,][0-9]{1,2})?") && multiplierFollowerOk(words, last) && (unit != "k" || isThousandKPosition(words, i, last))) {
+            var pieces = number.replace(".", ",").split(",")
+            var total: Long = pieces[0].toLong() * mult
+            if (pieces.length == 2) {
+                var scale = 10
+                if (pieces[1].length() == 2) {
+                    scale = 100
+                }
+                total = total + pieces[1].toLong() * mult / scale
+            }
+            var prefix = ""
+            if (word.toLowerCase().startsWith("r$")) {
+                prefix = word.substring(0, 2)
+            }
+            var end = words[last]
+            var suffix = end.substring(end.toLowerCase().lastIndexOf(unit) + unit.length())
+            out.add(prefix + total + suffix)
+            i = last + 1
+        } else {
+            out.add(word)
+            i = i + 1
+        }
+    }
+    return out.join(" ")
+}
+
+// "mil", "4k" ou "2 milhões" que sobrou depois da conversao: o valor da frase nao esta certo.
+Bool isLooseMultiplier(String[] words, Int i) {
+    var bare = bareAmountWord(words[i])
+    var prev = ""
+    if (i > 0) {
+        prev = bareAmountWord(words[i - 1])
+    }
+    if (bare.matches("[0-9][0-9.,]*(mil|milhão|milhao|milhões|milhoes)")) {
+        return true
+    }
+    if (bare.matches("[0-9][0-9.,]*k")) {
+        // "tv 4k por 2000": o 4k e do produto, o valor e o outro numero.
+        if (listOf("tv", "tela", "monitor", "video", "vídeo", "resolução", "resolucao", "camera", "câmera", "corrida", "prova").contains(prev)) {
+            for (var j = 0; j < words.length; j++) {
+                if (j != i && bareAmountWord(words[j]).matches("[0-9][0-9.,]*")) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+    if (bare == "k") {
+        return prev.matches("[0-9][0-9.,]*")
+    }
+    if (multiplierValue(bare) == 0 || listOf("no", "na", "do", "da", "o", "a").contains(prev)) {
+        return false
+    }
+    return i + 1 >= words.length || bareAmountWord(words[i + 1]) != "folhas"
+}
+
+Bool hasLooseMultiplier(String expanded) {
+    var words = expanded.split(" ")
+    for (var i = 0; i < words.length; i++) {
+        if (isLooseMultiplier(words, i)) {
+            return true
+        }
+    }
+    return false
+}
+
+// ---------- o que nao e gasto ----------
+
+Bool hasPhrase(String text, String pattern) {
+    return text.matches(".*(?<![a-z])(" + pattern + ")(?![a-z]).*")
+}
+
+// Negacao, devolucao, entrada de dinheiro, hipotese e plano nunca viram gasto. Sem acento, para valer
+// "não" e "nao". Na duvida, nada e salvo e a pessoa e avisada.
+Bool isNonSpendStatement(String message) {
+    var t = envelopeNameKey(message.replaceAll("\\s+", " "))
+    var negation = "(nao|nem|quase|nunca|jamais) ((me|eu|nos|a gente|ainda|mais|nem|sequer|cheguei|chegou|chegamos|a|vou|vamos|fui|ia|iria|posso|pude|consegui|precisei|preciso|tive|tenho|que|de|quero|queria|quis|devo|devia|deveria|pretendo|realmente|foi|era|e|para|pra) )*(gastei|gastamos|gasto|gastou|gastar|paguei|pagamos|pagou|pagar|comprei|compramos|comprou|comprar|custou|fiz|fizemos|transferi|lancei|registrei|lanca|lance|lancar|registra|registre|registrar|coloca|coloque|colocar|anota|anote|anotar|salva|salve|salvar)"
+    var refund = "estorn[a-z]*|reembols[a-z]*|cashback|(me|nos) devolv[a-z]*|devolveram|devolveu|devolvid[oa]s?|devolucao de"
+    var income = "me (pagou|pagaram|transferiu|transferiram|mandou|mandaram|enviou|enviaram|depositou|depositaram)|pagaram [a-z0-9$., ]*(pra|para) mim|recebi|recebemos|recebid[oa]s?|ganhei|ganhamos|vendi|vendemos|depositaram|(caiu|cairam|entrou|entraram) (na|no|em|pra|para) ((a|o|minha|meu) )?(conta|banco|pix|poupanca)"
+    var hypothesis = "(se|caso) (eu |a gente |nos )?(nao )?(gastar|gastasse|pagar|pagasse|comprar|comprasse)|(se|caso) (eu|a gente) (gasto|pago|compro|for|fosse)"
+    var plan = "(posso|poderia|podemos|quero|queria|queremos|ia|iria|pretendo|pretendia|planejo|planejando|penso em|pensando em|gostaria de|preciso|precisava|precisamos|tenho que|tenho de|tinha que|temos que|devo|devia|deveria|falta|faltam|quanto) ((me|eu|ainda|mais|so|ter que|ir) )*(gastar|pagar|comprar)|(vou|vamos|irei|iremos)( [a-z]+){0,3} (gastar|pagar|comprar)"
+    if (hasPhrase(t, negation) || hasPhrase(t, refund) || hasPhrase(t, income) || hasPhrase(t, hypothesis) || hasPhrase(t, plan) || t.matches("(gastar|pagar|comprar) .*")) {
+        return true
+    }
+    // Com o verbo no passado ("gastei 30 do salario") a frase conta um gasto feito.
+    if (hasPhrase(t, "gastei|gastamos|paguei|pagamos|comprei|compramos")) {
+        return false
+    }
+    return hasPhrase(t, "salario|adiantamento|decimo terceiro|13o|holerite|freela|renda|rendimentos?|simul[a-z]*|amanha|semana que vem|mes que vem|proxim[oa] (semana|mes)|vence|vencer|vencendo|vai (custar|sair|ficar|dar)|meta de")
+}
+
+String nonSpendReply() {
+    return "Não salvei nenhum gasto: pela frase, o dinheiro não saiu (negação, devolução, entrada ou plano). Quando pagar, me diga assim: gastei R$ 30 no uber."
+}
+
 // "uns 30 ou 40", "quase 50", "acho que foi 30": a pessoa nao sabe o valor. Quem registra gasto pergunta
 // antes de salvar, porque parseChatAmountPart ficaria com o ultimo numero da frase.
 // Data, parcela e hora saem antes da conferencia: "gastei 45 no uber dia 10-12" tem valor exato.
 Bool isUncertainAmount(String message) {
-    var t = " " + withoutDatesAndInstallments(message).toLowerCase().replace("ã", "a").replace("á", "a").replace("í", "i").replace("é", "e").replaceAll("\\s+", " ").trim() + " "
+    var expanded = expandAmountWords(message)
+    if (hasLooseMultiplier(expanded)) {
+        return true
+    }
+    var t = " " + withoutDatesAndInstallments(expanded).toLowerCase().replace("ã", "a").replace("á", "a").replace("í", "i").replace("é", "e").replaceAll("\\s+", " ").trim() + " "
     var num = "(r\\$ ?)?([0-9][0-9.,]*|dez|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quinhentos|mil)"
     var money = "( reais| conto| contos| pila)?"
     // Faixa: "30 ou 40", "30 a 40", "entre 30 e 40", "30-40"
@@ -754,7 +966,7 @@ Bool isCurrencyWord(String word) {
 
 // Valor do gasto. Numero com moeda ("R$ 45", "45 reais") ou logo depois do verbo ganha; senao, vale o ultimo.
 Double parseChatAmountPart(String part) {
-    var text = withoutDatesAndInstallments(part.toLowerCase())
+    var text = withoutDatesAndInstallments(expandAmountWords(part).toLowerCase())
     // "gastei 45 no 99": aqui 99 e o aplicativo, nao o valor.
     var withoutApp = (" " + text + " ").replaceAll(" (no|na|do|com|pelo|pela|uber|app|aplicativo|taxi|táxi) 99(?![0-9]|[.,][0-9]| ?(reais|real|conto|contos|pila))", " ")
     if (withoutApp.matches(".*[0-9].*")) {
@@ -958,7 +1170,8 @@ String isoDay(Int year, Int month, Int day) {
     return "" + year + "-" + mm + "-" + dd
 }
 
-// Sem ano: a ocorrencia mais recente ate hoje. Com ano: nao pode estar no futuro. "" = nao da para usar.
+// Sem ano: a deste ano se ja passou; a do ano passado so se for recente (virada de ano: "28/12" dito em
+// janeiro). Com ano: nao pode estar no futuro. "" = nao da para usar, quem registra pergunta.
 String resolveSpokenDate(String spec, String today) {
     if (spec == "h") {
         return today
@@ -997,7 +1210,12 @@ String resolveSpokenDate(String spec, String today) {
     if (parts.length > 2) {
         return ""
     }
-    return isoDay(year - 1, month, day)
+    // "30/12" dito em 29/12 cairia 364 dias atras: e mais provavel ser amanha do que o ano passado.
+    var previous = isoDay(year - 1, month, day)
+    if (previous != "" && time.diffDays(previous, today) <= 90) {
+        return previous
+    }
+    return ""
 }
 
 SpokenDates spokenDates(String text) {
@@ -1020,12 +1238,13 @@ SpokenDates spokenDates(String text) {
 }
 
 String askSpentDateReply() {
-    return "Não consegui usar a data que você disse, então não salvei nada. Qual foi a data certa? Mande o gasto de novo com ela, por exemplo: gastei R$ 45,00 no uber dia 10/01."
+    var yesterday = time.addDays(localTodayIso(), -1)
+    return "Não consegui usar a data que você disse, então não salvei nada. Qual foi a data certa? Mande o gasto de novo com dia, mês e ano, por exemplo: gastei R$ 45,00 no uber dia " + yesterday.substring(8, 10) + "/" + yesterday.substring(5, 7) + "/" + yesterday.substring(0, 4) + "."
 }
 
 // "3x de 50", "3 vezes de 50": o valor e de UMA parcela. Devolve esse valor, ou 0 se a frase nao e assim.
 Double installmentValue(String text) {
-    var words = text.toLowerCase().replaceAll("\\s+", " ").replace(" uns ", " ").trim().split(" ")
+    var words = expandAmountWords(text).toLowerCase().replace(" uns ", " ").trim().split(" ")
     for (var i = 0; i < words.length; i++) {
         var count = ""
         var next = i + 1
@@ -1049,7 +1268,17 @@ Double installmentValue(String text) {
 // Reescreve a mensagem do valor aproximado com o valor exato no lugar, mantendo o resto da frase: assim a
 // caixinha e o assunto passam pela mesma regra do registro direto.
 String withExactAmount(String message, String amountText) {
-    var t = " " + withoutDatesAndInstallments(message) + " "
+    // O multiplicador que sobrou sai junto com o numero trocado ("2 mil e meio" vira o valor informado).
+    var raw = expandAmountWords(message).split(" ")
+    var spaced: List<String> = listOf()
+    for (var i = 0; i < raw.length; i++) {
+        var word = raw[i]
+        if (isLooseMultiplier(raw, i)) {
+            word = word.replaceAll("(?iu)([0-9])(mil|milhão|milhao|milhões|milhoes|k)", "$1 $2")
+        }
+        spaced.add(word)
+    }
+    var t = " " + withoutDatesAndInstallments(spaced.join(" ")) + " "
     var hasRange = t.toLowerCase().contains(" entre ")
     t = t.replaceAll("(?iu)(?<![a-zà-ú])(n[aã]o (me )?(lembro|sei)( mais)?( (se|quanto|bem|direito|exatamente|ao certo|o valor))*( (foi|foram|deu))?|acho que( foi| foram| deu)?|talvez( foi)?|sei l[aá]|mais ou menos|aproximadamente|aproximado|quase|cerca de|perto de|por volta de|em torno de|na faixa de|mais de|menos de|pelo menos|no m[aá]ximo|tipo|e pouco|e tantos|por a[ií]|ou mais|ou menos|uns|umas|entre)(?![a-zà-ú])", " ")
     var num = "(?:[0-9][0-9.,]*|dez|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quinhentos|mil)"
@@ -1087,14 +1316,38 @@ String withExactAmount(String message, String amountText) {
             marked = sure
         }
     }
+    // [head, tail] = palavras do valor antigo, todas trocadas pelo informado.
+    var head = chosen
+    var tail = chosen
+    if (chosen >= 0) {
+        var isUnit = multiplierValue(bareAmountWord(words[chosen])) > 0
+        while (isUnit && head > 0 && isNumberWord(bareAmountWord(words[head - 1]))) {
+            head = head - 1
+        }
+        var j = chosen + 1
+        if (j < words.length && multiplierValue(bareAmountWord(words[j])) > 0) {
+            isUnit = true
+            j = j + 1
+        }
+        if (j < words.length && isCurrencyWord(words[j].toLowerCase())) {
+            j = j + 1
+        }
+        if (isUnit && j + 1 < words.length && words[j].toLowerCase() == "e" && isAmountTail(bareAmountWord(words[j + 1]))) {
+            j = j + 2
+            if (j < words.length && isCurrencyWord(words[j].toLowerCase())) {
+                j = j + 1
+            }
+        }
+        tail = j - 1
+    }
     var out = ""
     for (var i = 0; i < words.length; i++) {
         var word = words[i]
         if (i == chosen) {
             word = amountText
-        } else if (i == chosen - 1 && word.toLowerCase() == "r$") {
+        } else if (chosen >= 0 && i >= head && i <= tail) {
             continue
-        } else if (chosen >= 0 && i == chosen + 1 && isCurrencyWord(word.toLowerCase())) {
+        } else if (i == head - 1 && word.toLowerCase() == "r$") {
             continue
         }
         out = out + word + " "
@@ -1114,7 +1367,7 @@ String withExactAmount(String message, String amountText) {
 // Resposta curta ("foi 35", "R$ 35,50") logo depois de perguntarmos o valor exato: junta com o assunto, a
 // caixinha e a data da mensagem anterior ("uns 30 ou 40 no uber") e registra. null = segue o fluxo normal.
 String? exactAmountAnswerReply(String userId, String message, String monthStart, Source source) {
-    var lower = message.trim().toLowerCase()
+    var lower = expandAmountWords(message.trim()).toLowerCase()
     if (!lower.matches("((foi|foram|deu|custou|gastei|paguei) )?(exatamente |exatos )?(r\\$ ?)?[0-9][0-9.,]*( reais| conto| contos| pila)?[.!]*")) {
         return null
     }
@@ -1186,7 +1439,8 @@ String capitalized(String text) {
 
 // Assunto dito no gasto ("30 reais em cafeteria" = "cafeteria"); "" quando a frase so tem o valor.
 String spendSubject(String rawPart) {
-    var text = rawPart.trim()
+    // Saudacao ou "sim" no comeco ("sim, gastei 30 em cafeteria") nao e assunto.
+    var text = rawPart.trim().replaceAll("(?iu)^((sim|oi|olá|ola|opa|ah)(?![\\p{L}])[ ,.!:;-]*)+", "")
     var at = text.toLowerCase().indexOf("caixinha")
     if (at >= 0) {
         text = text.substring(0, at).trim()
@@ -1320,6 +1574,9 @@ String? boxAnswerReply(String userId, String message) {
 }
 
 Bool isSpendPhrase(String userId, String lower, Source source) {
+    if (isNonSpendStatement(lower)) {
+        return false
+    }
     var isQuestionQuery = lower.contains("?") || lower.contains("quanto ") || lower.contains("qual o pulso") || lower.contains("saldo") || lower.contains("disponível para") || lower.contains("disponivel para")
     var isExpenseVerb = !isQuestionQuery && (lower.contains("gastei") || lower.contains("gasto") || lower.contains("comprei") || lower.contains("paguei") || lower.contains("pague") || lower.contains("lança") || lower.contains("lanca") || lower.contains("registra") || lower.contains("coloca") || lower.contains("fiz um pix") || lower.contains("transferi"))
     var isImplicitTextExpense = !isQuestionQuery && !lower.contains("fatura") && !lower.contains("extrato") && !lower.contains("caixinha") && !lower.contains("limite") && !lower.contains("recebi") && !lower.contains("ganhei") && parseChatAmountPart(lower) > 0.0 && (classifyChatExpenseCategory(lower) != Category.OTHER || lower.contains(" em ") || lower.contains(" no ") || lower.contains(" na ") || lower.contains(" com "))
@@ -1330,7 +1587,7 @@ Bool isSpendPhrase(String userId, String lower, Source source) {
 // "gastei 30 reais no dia do vencimento da fatura" e gasto avulso: a fatura so marca o dia.
 // "gastei 500 na fatura" e "paguei a fatura" continuam fora daqui.
 Bool isSpendNearInvoiceText(String userId, String lower) {
-    return (lower.contains("gastei") || lower.contains("comprei")) && !lower.contains("?") && !lower.contains("quanto ") && !lowerHasAny(lower, listOf("na fatura", "com a fatura", "com fatura", "de fatura")) && parseChatAmountPart(lower) > 0.0 && !isAmbiguousBillPaymentOrPersonalPix(userId, lower)
+    return (lower.contains("gastei") || lower.contains("comprei")) && !isNonSpendStatement(lower) && !lower.contains("?") && !lower.contains("quanto ") && !lowerHasAny(lower, listOf("na fatura", "com a fatura", "com fatura", "de fatura")) && parseChatAmountPart(lower) > 0.0 && !isAmbiguousBillPaymentOrPersonalPix(userId, lower)
 }
 
 Bool mentionsDocument(String lower) {
@@ -1440,8 +1697,7 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
         if (canceled) {
             return "Combinado. Não salvei esses lançamentos nas caixinhas nem apliquei o modelo ainda. Quando quiser revisar algum valor, é só me dizer."
         }
-        var confirmed = lower == "sim" || lower == "sim!" || lower.startsWith("sim,") || lower.startsWith("sim ") || lower.contains("confirm") || lower.contains("foram") || lower.contains("despesa") || lower.contains("pode salvar") || lower.contains("organizar") || lower.contains("distribua") || lower.contains("50/30/20") || lower.contains("70/20/10") || lower.contains("quero") || lower.contains("pode") || lower.contains("ok") || lastAssistantMsg.contains("Antes de eu salvar nas suas caixinhas")
-        if (confirmed) {
+        if (isChatInvoiceConfirmIntent(msg)) {
             var persistedReply = confirmDocumentFromChat(userId, null)
             if (persistedReply != null) {
                 return persistedReply
@@ -1564,8 +1820,10 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
         var controlWarnings: List<String> = listOf()
         var fallbackUsed = false
         var pendingSubjects: List<String> = listOf()
+        // "2 mil" ja vira "2000" aqui, para o valor e o assunto sairem da mesma frase.
+        var spendText = expandAmountWords(msg)
         // Datas e parcelas saem antes do corte em " e ", senao "entre os dias 10 e 12" viraria um gasto de 12.
-        var rawParts = withoutDatesAndInstallments(msg).split(" e ")
+        var rawParts = withoutDatesAndInstallments(spendText).split(" e ")
         var today = localTodayIso()
         var said = spokenDates(dateText)
         // Duas datas ou mais: cada gasto precisa trazer a sua. Confere todas antes de gravar qualquer um.
@@ -1575,7 +1833,7 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
                 return askSpentDateReply()
             }
             if (dateEach) {
-                rawParts = msg.split(" e ")
+                rawParts = spendText.split(" e ")
                 for (var segment in rawParts) {
                     if (parseChatAmountPart(segment.toLowerCase()) > 0.0 && spokenDates(segment).days.size != 1) {
                         return askSpentDateReply()
@@ -1603,10 +1861,22 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
             if (amt > 0.0) {
                 var catEnum = classifyChatExpenseCategory(part)
                 var mentionedEnv = findMentionedEnvelopeInPart(userId, part)
-                // So cria caixinha com nome livre quando a pessoa pede ("na caixinha Cachorro").
+                // So cria caixinha com nome livre quando a pessoa pede ("na caixinha Cachorro"), e a caixinha
+                // pedida vence qualquer outro nome da frase.
                 var requestedName = ""
-                if (mentionedEnv == null && part.contains("caixinha ")) {
-                    requestedName = extractCustomExpenseTopic(rawPart)
+                var boxAt = part.indexOf("caixinha ")
+                if (boxAt >= 0) {
+                    var afterBox = rawPart.substring(boxAt + 9)
+                    var asked = findEnvelopeAtStart(userId, cleanEnvelopeName(afterBox))
+                    if (asked == null) {
+                        requestedName = extractCustomExpenseTopic("na caixinha " + afterBox)
+                    }
+                    if (asked != null || requestedName != "") {
+                        mentionedEnv = asked
+                    }
+                } else {
+                    // "lavagem de carro" nao entra sozinha na caixinha "Carro": segue para a regra do assunto.
+                    mentionedEnv = asDestination(mentionedEnv, part, spendSubject(rawPart))
                 }
                 // O assunto dito e a descricao; sem assunto, o nome da categoria.
                 var description = spendSubject(rawPart)
@@ -1773,6 +2043,11 @@ String coachReplyOfflineOnDate(String userId, String rawMsg, String monthStart, 
         }
     }
 
+    // Negacao, devolucao, entrada ou plano com valor: diz que nada foi salvo, em vez de so o pulso.
+    if (!isQuestionQuery && parseChatAmountPart(lower) > 0.0 && isNonSpendStatement(lower)) {
+        return nonSpendReply()
+    }
+
     // 5. Saudacao inicial (secao 4.1 da diretriz)
     if (isGreetingMessage(lower)) {
         return coachGreeting(user)
@@ -1850,9 +2125,6 @@ String chatRenameEnvelope(String userId, String oldName, String newName) {
     var env = findEnvelopeForChat(userId, oldName.trim())
     if (env == null) {
         return missingEnvelopeReply(userId, oldName.trim())
-    }
-    if (!isFreeEnvelopeName(env.categoryName)) {
-        return "Esta caixinha é automática e não pode ser renomeada."
     }
     var clean = newName.trim()
     var nameErr = envelopeNameError(clean)
@@ -1933,7 +2205,11 @@ String chatEnvelopeStatus(String userId, String name) {
 // Primeiro valor em reais do texto, em centavos ("R$ 1.234,56", "300", "35,50"); nenhum = -1.
 Long chatAmountCents(String text) {
     var none: Long = -1
-    for (var w in text.toLowerCase().split(" ")) {
+    var expanded = expandAmountWords(text)
+    if (hasLooseMultiplier(expanded)) {
+        return none
+    }
+    for (var w in expanded.toLowerCase().split(" ")) {
         var clean = w.replace("r$", "").replace("$", "").replace("?", "").replace("!", "").trim()
         if (clean.endsWith(".")) {
             clean = clean.substring(0, clean.length() - 1)
@@ -2087,7 +2363,11 @@ String RESERVE_PROPOSAL_PREFIX() = "reserve:"
 // Ponto seguido de exatamente 3 dígitos é separador de milhar.
 Long reserveAmountCents(String text) {
     var none: Long = -1
-    for (var w in text.toLowerCase().split(" ")) {
+    var expanded = expandAmountWords(text)
+    if (hasLooseMultiplier(expanded)) {
+        return none
+    }
+    for (var w in expanded.toLowerCase().split(" ")) {
         var clean = w.replace("r$", "").replace("$", "").replace("?", "").replace("!", "").trim()
         while (clean.endsWith(".") || clean.endsWith(",")) {
             clean = clean.substring(0, clean.length() - 1)

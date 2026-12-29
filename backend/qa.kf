@@ -5,8 +5,21 @@ record QaSeedResult(String demoUserId, String newUserId, Int envelopes, Int tran
 
 String qaDemoEmail() = "qa@organiza.local"
 String qaNewEmail() = "qa-novo@organiza.local"
-String qaOwnerEmail() = "luizaa.fq@gmail.com"
-String qaPassword() = "Qa@Organiza1"
+// Senha das contas de QA: KOF_QA_PASSWORD; sem a variavel, uma aleatoria por processo (os atalhos /qa usam token).
+class QaSecret {
+    static String generated = ""
+}
+
+String qaPassword() {
+    var configured = config.env("KOF_QA_PASSWORD")
+    if (configured != null && configured.trim() != "") {
+        return configured.trim()
+    }
+    if (QaSecret.generated == "") {
+        QaSecret.generated = "Qa@" + uuid.v4()
+    }
+    return QaSecret.generated
+}
 
 String qaScreenName(String requested) {
     if (requested == "caixinhas") { return "envelopes" }
@@ -32,60 +45,15 @@ Bool qaEnabled() {
     return qaRequested() && !isProduction()
 }
 
-void ensureOwnerDefaults(UserEntity owner) {
-    if (findEnvelopesByUserId(owner.id).size == 0) {
-        saveEnvelope(EnvelopeEntity("", owner.id, "Moradia", 1000.0, 0.0,
-            EnvelopeLimitType.FIXED, 3, nowIso(), "Necessidades"))
-        saveEnvelope(EnvelopeEntity("", owner.id, "Alimentacao", 600.0, 0.0,
-            EnvelopeLimitType.FIXED, 3, nowIso(), "Necessidades"))
-        saveEnvelope(EnvelopeEntity("", owner.id, "Lazer", 274.0, 0.0,
-            EnvelopeLimitType.FIXED, 3, nowIso(), "Desejos"))
-        savePreferences(owner.id, PreferencesInput(true, "DAILY", true, "DARK"))
-    }
-}
-
-UserEntity ensureOwnerUser(String? rawPassword) {
-    var pwd = qaPassword()
-    var hasCustomPwd = false
-    if (rawPassword != null && rawPassword != "") {
-        pwd = rawPassword
-        hasCustomPwd = true
-    }
-    var existing = findUserByEmail(qaOwnerEmail())
-    if (existing == null) {
-        var salary: Long = 274000
-        var userRecord = UserEntity("", qaOwnerEmail(), passwords.hash(pwd), Role.USER, salary, true,
-            Tier.PREMIUM, false, 149100, true, BudgetModelType.SURVIVAL_702010,
-            IncomeType.FIXED, false, 0, "Luiza Ferraz", "Luiza", "Ferraz", 27)
-        var created = insertUserIfNew(userRecord)
-        if (created != null) {
-            ensureOwnerDefaults(created)
-            return created
-        }
-        var concurrent = findUserByEmail(qaOwnerEmail())
-        if (concurrent == null) {
-            throw "Nao foi possivel criar a conta local."
-        }
-        ensureOwnerDefaults(concurrent)
-        return concurrent
-    }
-    if (hasCustomPwd && !passwords.verify(pwd, existing.passwordHash)) {
-        existing.passwordHash = passwords.hash(pwd)
-        var updated = updateUser(existing)
-        ensureOwnerDefaults(updated)
-        return updated
-    }
-    ensureOwnerDefaults(existing)
-    return existing
-}
-
 void logQaMode() {
     if (qaRequested() && isProduction()) {
         log.warn("QA desligado em producao")
         return
     }
     if (qaEnabled()) {
-        ensureOwnerUser(null)
+        if (findUserByEmail(qaDemoEmail()) == null) {
+            ensureQaUser(qaDemoEmail(), "Pessoa QA", true)
+        }
         log.info("QA local habilitado")
     }
 }
@@ -123,8 +91,7 @@ UserEntity ensureQaUser(String email, String name, Bool onboarded) {
 }
 
 QaSeedResult seedQaData() {
-    ensureOwnerUser(null)
-    var demo = ensureQaUser(qaDemoEmail(), "Luiza QA", true)
+    var demo = ensureQaUser(qaDemoEmail(), "Pessoa QA", true)
     var fresh = ensureQaUser(qaNewEmail(), "Nova QA", false)
     deleteQaRows(demo.id)
     deleteQaRows(fresh.id)
@@ -152,7 +119,7 @@ QaSeedResult seedQaData() {
     insertNotificationOnce(demo.id, "SAVINGS", "Reserva crescendo", "Sua reserva continua evoluindo.", day + "-savings")
     insertNotificationOnce(demo.id, "MONTHLY_SUMMARY", "Resumo do mes", "Confira como seus gastos foram distribuidos.", day + "-summary")
     savePreferences(demo.id, PreferencesInput(true, "DAILY", true, "DARK"))
-    saveChatMessage(ChatMessageEntity("", demo.id, ChatRole.ASSISTANT, "Oi, Luiza! Como posso organizar seus gastos hoje?", nowIso()))
+    saveChatMessage(ChatMessageEntity("", demo.id, ChatRole.ASSISTANT, "Oi! Como posso organizar seus gastos hoje?", nowIso()))
     saveChatMessage(ChatMessageEntity("", demo.id, ChatRole.USER, "Gastei R$ 43 no mercado.", nowIso()))
     saveChatMessage(ChatMessageEntity("", demo.id, ChatRole.ASSISTANT, "Registrei R$ 43,00 em Alimentacao.", nowIso()))
 
@@ -160,7 +127,7 @@ QaSeedResult seedQaData() {
 }
 
 QaSeedResult resetQaData() {
-    var demo = ensureQaUser(qaDemoEmail(), "Luiza QA", false)
+    var demo = ensureQaUser(qaDemoEmail(), "Pessoa QA", false)
     var fresh = ensureQaUser(qaNewEmail(), "Nova QA", false)
     deleteQaRows(demo.id)
     return QaSeedResult(demo.id, fresh.id, 0, 0, 0, 0)

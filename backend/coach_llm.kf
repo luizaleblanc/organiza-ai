@@ -131,7 +131,7 @@ List<ToolDef> coachTools() {
         toolDef("getBalance", "Retorna o resumo dos buckets do modelo de orçamento: planejado, gasto e restante", none, noRequired),
         toolDef("suggestModelChange", "Verifica se o modelo de orçamento atual ainda faz sentido", none, noRequired),
         toolDef("createEnvelope", "Cria uma caixinha do usuário com o limite mensal informado", envCreate, listOf("name", "limit")),
-        toolDef("renameEnvelope", "Renomeia uma caixinha do usuário (caixinhas automáticas não podem ser renomeadas)", envRename, listOf("name", "newName")),
+        toolDef("renameEnvelope", "Renomeia uma caixinha do usuário", envRename, listOf("name", "newName")),
         toolDef("setEnvelopeLimit", "Altera o limite mensal de uma caixinha do usuário", envLimit, listOf("name", "limit")),
         toolDef("deleteEnvelope", "Apaga uma caixinha do usuário; sem confirmed=sim só devolve a pergunta de confirmação", envDelete, listOf("name", "confirmed")),
         toolDef("getEnvelopeStatus", "Consulta quanto foi gasto, o limite, quanto sobra e o status de uma caixinha neste mês", envName, listOf("name")),
@@ -460,6 +460,19 @@ String runCoachToolWithSource(String userId, String name, String arguments, Sour
             }
             var category = parseCategory(a.category())
             var boxName = nullToText(a.caixinha()).trim()
+            // C3: o argumento caixinha do modelo so vale se a pessoa citou a caixinha (a palavra "caixinha",
+            // o nome como destino ou o nome sendo o proprio assunto). Senao, vale a regra do assunto.
+            var askedBox = userText.toLowerCase().contains("caixinha")
+            if (boxName != "" && !askedBox) {
+                var named = EnvelopeEntity("", userId, boxName, 0.0, 0.0, EnvelopeLimitType.FIXED, 0, nowIso(), null)
+                var existing = findEnvelopeForChat(userId, boxName)
+                if (existing != null) {
+                    named = existing
+                }
+                if (!isEnvelopeAsDestination(named, userText.toLowerCase(), spendSubject(userText))) {
+                    boxName = ""
+                }
+            }
             var mentioned = findEnvelopeForChat(userId, boxName)
             var requestedName = ""
             if (boxName != "" && mentioned == null) {
@@ -470,13 +483,13 @@ String runCoachToolWithSource(String userId, String name, String arguments, Sour
                 if (boxCategory != null) {
                     // "comida", "Mercado": nome de categoria, vale a caixinha dela.
                     mentioned = findCategoryEnvelope(userId, boxCategory)
-                    if (mentioned == null) {
+                    if (mentioned == null && askedBox) {
                         requestedName = categoryLabel(boxCategory)
                     }
                     if (category == null) {
                         category = boxCategory
                     }
-                } else if (userText.toLowerCase().contains("caixinha")) {
+                } else if (askedBox) {
                     // Nome livre so vira caixinha nova quando a pessoa pediu a caixinha; palavra solta nao.
                     requestedName = cleanEnvelopeName(boxName)
                 }
@@ -705,6 +718,10 @@ String askCoachWithSource(UserEntity user, String userText, Source chatSource) {
                 var toolName = call.function().name()
                 if ((toolName == "persistTransaction" || toolName == "registerIncome") && isUncertainAmount(userText)) {
                     messages.add(json.encode(ChatToolResultMessage("tool", call.id(), toolError("Nada foi salvo: o usuario deu um valor aproximado. Pergunte o valor exato em reais e nao escolha um numero por ele."))))
+                    continue
+                }
+                if (toolName == "persistTransaction" && isNonSpendStatement(userText)) {
+                    messages.add(json.encode(ChatToolResultMessage("tool", call.id(), toolError("Nada foi salvo: a frase nao conta um gasto feito (negacao, devolucao, entrada de dinheiro ou plano). Diga isso a pessoa."))))
                     continue
                 }
                 messages.add(json.encode(ChatToolResultMessage("tool", call.id(), runCoachToolWithSource(user.id, call.function().name(), call.function().arguments(), chatSource, userText))))

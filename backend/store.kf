@@ -850,12 +850,21 @@ UserEntity? findUserById(String id) {
     return null
 }
 
+// A comparacao do banco depende da collation (MySQL 0900_ai_ci ignora acento): so vale a linha cujo
+// e-mail e o mesmo comparado aqui, sem diferenciar apenas maiusculas.
 UserEntity? findUserByEmail(String email) {
     var rows = orm.where<UserRow>(DbConn.handle, "email", email)
-    if (rows.size > 0) {
-        return userFromRow(rows.get(0))
+    for (var row in rows) {
+        if (row.email().toLowerCase() == email.toLowerCase()) {
+            return userFromRow(row)
+        }
     }
     return null
+}
+
+// E-mail que o banco considera repetido (a UNIQUE usa a mesma comparacao): so para o cadastro.
+Bool emailTaken(String email) {
+    return orm.where<UserRow>(DbConn.handle, "email", email).size > 0
 }
 
 // Cadastro: o id vem do banco (coluna generated, PERS-06). E-mail repetido deve ser barrado ANTES
@@ -878,7 +887,7 @@ UserEntity? insertUserIfNew(UserEntity user) {
     } catch (Exception e) {
         failed = true
     }
-    if (failed && findUserByEmail(user.email) != null) {
+    if (failed && emailTaken(user.email)) {
         return null
     }
     throw "Não foi possível criar o usuário."
@@ -1033,9 +1042,12 @@ EnvelopeEntity addEnvelopeSpentCentsOn(String conn, String userId, String envelo
     if (row == null) {
         throw "Envelope not found."
     }
-    var saved = orm.save(conn, EnvelopeRow(row.id(), row.userId(), row.categoryName(), row.limitCents(),
-        row.spentCents() + cents, row.limitType(), row.movingAverageMonths(), row.createdAt(), row.bucket()))
-    return envelopeFromRow(saved)
+    db.execute(conn, "UPDATE \"enveloperow\" SET \"spentCents\" = \"spentCents\" + ? WHERE \"id\" = ? AND \"userId\" = ?", cents, row.id(), row.userId())
+    var updated = findOwnedEnvelopeRowOn(conn, userId, envelopeId)
+    if (updated == null) {
+        throw "Envelope not found."
+    }
+    return envelopeFromRow(updated)
 }
 
 void deleteEnvelopeById(String userId, String id) {
