@@ -1,0 +1,125 @@
+import apoio.Cliente
+
+// Qualquer caixinha pode ser renomeada, inclusive as que têm nome de categoria (decisão de 29/12/2026).
+// Uso, na raiz do repositório e com o servidor no ar:
+//   BASE_URL=http://localhost:8000 kof test tests/renomear_caixinha_test.kf
+
+record Pote(String id, String categoryName, Double limitAmount, Double currentSpent)
+
+String mesAtual() {
+    var agora: Long = time.now()
+    return time.formatInstantIso(agora - 10800000).substring(0, 7)
+}
+
+List<Pote> potes(String token) {
+    return json.decode<List<Pote>>(exigir(chamar("GET", "/api/envelopes", token, ""), 200, "caixinhas"))
+}
+
+// "nome|limite em centavos|gasto em centavos" de cada caixinha.
+String retrato(String token) {
+    var saida = ""
+    for (var p in potes(token)) {
+        saida += p.categoryName() + "|" + centavos(p.limitAmount()) + "|" + centavos(p.currentSpent()) + "; "
+    }
+    return saida
+}
+
+// "centavos|categoria|id da caixinha" de cada gasto.
+String gastos(String token) {
+    var saida = ""
+    for (var t in transacoes(token)) {
+        saida += centavos(t.value()) + "|" + t.category() + "|" + t.envelopeId() + "; "
+    }
+    return saida
+}
+
+String totaisDoPainel(String token) {
+    var p = painel(token, mesAtual())
+    var saida = "" + p.confirmedTotalMinor() + "|" + p.confirmedCount() + "|"
+    for (var c in p.categories()) {
+        saida += c.code() + "=" + c.totalMinor() + ","
+    }
+    saida += "|"
+    for (var e in p.envelopes()) {
+        saida += e.id() + "=" + e.spentMinor() + ","
+    }
+    return saida
+}
+
+Resposta renomear(String token, String id, String nome, Int limite) {
+    return chamar("PUT", "/api/envelopes/" + id, token, "{\"categoryName\":\"" + nome + "\",\"limitAmount\":" + limite + "}")
+}
+
+String contaComLazer(String nomeGravado) {
+    var token = novaConta("renomear")
+    exigir(chamar("POST", "/api/envelopes", token, "{\"categoryName\":\"" + nomeGravado + "\",\"limitAmount\":200}"), 200, "criar caixinha")
+    conversar(token, "gastei 50 na caixinha " + nomeGravado, "")
+    return token
+}
+
+test "R: renomear caixinha de categoria mantém gasto, limite e totais" {
+    var antes = Placar.falhou
+    var token = contaComLazer("Lazer")
+    var id = potes(token).get(0).id()
+    conferir("R-01 antes: caixinha com o gasto", "Lazer|20000|5000; ", retrato(token))
+    var gastosAntes = gastos(token)
+    var painelAntes = totaisDoPainel(token)
+
+    conferir("R-02 PUT renomeia", "200", "" + renomear(token, id, "Diversão", 200).status())
+    conferir("R-03 uma caixinha só, com limite e gasto", "Diversão|20000|5000; ", retrato(token))
+    conferir("R-04 mesmo id", id, potes(token).get(0).id())
+    conferir("R-05 transações iguais", gastosAntes, gastos(token))
+    conferir("R-06 totais do dashboard iguais", painelAntes, totaisDoPainel(token))
+
+    conversar(token, "gastei 20 em lazer", "")
+    conferir("R-07 assunto já usado segue para a caixinha renomeada, sem recriar Lazer", "Diversão|20000|7000; ", retrato(token))
+    fechar(antes)
+}
+
+test "R: sem histórico do assunto, o gasto seguinte pergunta antes de criar Lazer" {
+    var antes = Placar.falhou
+    var token = novaConta("renomear")
+    exigir(chamar("POST", "/api/envelopes", token, "{\"categoryName\":\"Lazer\",\"limitAmount\":200}"), 200, "criar caixinha")
+    var id = potes(token).get(0).id()
+    exigir(chamar("POST", "/api/transactions", token, "{\"description\":\"Cinema\",\"amount\":50,\"category\":\"LEISURE\",\"currency\":\"BRL\",\"envelopeId\":\"" + id + "\"}"), 200, "gasto")
+    conferir("R-08 renomeia", "200", "" + renomear(token, id, "Diversão", 200).status())
+    var resposta = conversar(token, "gastei 20 em lazer", "")
+    conferir("R-09 nenhuma caixinha nova", "Diversão|20000|5000; ", retrato(token))
+    conferirContem("R-14 pergunta antes de criar", "Criar caixinha Lazer", opcoes(resposta))
+    fechar(antes)
+}
+
+test "R: nome repetido, vazio e caixinha antiga com código de categoria" {
+    var antes = Placar.falhou
+    var token = contaComLazer("LEISURE")
+    var id = potes(token).get(0).id()
+    exigir(chamar("POST", "/api/envelopes", token, "{\"categoryName\":\"Pet\",\"limitAmount\":10}"), 200, "criar Pet")
+    conferir("R-10 nome que já existe = 409", "409", "" + renomear(token, id, "pet", 200).status())
+    conferir("R-11 nome vazio = 400", "400", "" + renomear(token, id, "", 200).status())
+    conferir("R-12 caixinha com código de categoria renomeia", "200", "" + renomear(token, id, "Diversão", 200).status())
+    conferirContem("R-13 nome novo gravado", "Diversão|20000|5000", retrato(token))
+    fechar(antes)
+}
+
+String opcoes(RespostaChat r) {
+    var cartao = r.interaction()
+    if (cartao == null) {
+        return "sem pergunta"
+    }
+    return cartao.options().map((o: Opcao) -> o.label()).join(", ")
+}
+
+test "R: renomear pelo chat" {
+    var antes = Placar.falhou
+    var token = contaComLazer("Mercado")
+    var resposta = conversar(token, "renomear a caixinha Mercado para Feira", "")
+    conferirContem("R-20 resposta", "agora se chama Feira", resposta.reply())
+    conferir("R-21 gravado, com limite e gasto", "Feira|20000|5000; ", retrato(token))
+    var outro = novaConta("renomear")
+    exigir(chamar("POST", "/api/envelopes", outro, "{\"categoryName\":\"LEISURE\",\"limitAmount\":200}"), 200, "criar caixinha")
+    resposta = conversar(outro, "renomear a caixinha Lazer para Diversão", "")
+    conferirContem("R-22 caixinha com código de categoria", "agora se chama Diversão", resposta.reply())
+    conferirContem("R-23 gravado", "Diversão|20000|0", retrato(outro))
+    resumoFinal()
+    fechar(antes)
+}

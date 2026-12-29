@@ -12,7 +12,7 @@ Rode os comandos na pasta raiz do repositório.
    powershell -NoExit -ExecutionPolicy Bypass -File scripts\qa.ps1 -Rebuild -Reset
    ```
    Espere aparecer `QA local: http://localhost:8000/qa`. Sem `-Rebuild` ele só sobe o que já está compilado; `-Reset` recria os dados de demonstração.
-2. **Entrar**: abra `http://localhost:8000/login` com `qa@organiza.local` / `Qa@Organiza1`.
+2. **Entrar**: abra `http://localhost:8000/login` com `qa@organiza.local` e a senha que você definiu em `KOF_QA_PASSWORD` (sem ela, entre pelo atalho `http://localhost:8000/qa`).
 3. **Enviar a fatura pelo chat**: menu **Organiza AI** → botão **+** ao lado do campo → escolha
    `tests\fixtures\fatura-exemplo\fatura-exemplo-nov2026.pdf`.
    Se aparecer que o documento já foi enviado, suba de novo com `-Reset`.

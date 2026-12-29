@@ -218,7 +218,8 @@ try {
             Test-Step "GET $asset sem token = 200 (frontend no mesmo domínio)" {
                 $r = Invoke-Api "GET" $asset
                 $disk = [System.IO.File]::ReadAllText((Join-Path $WebOut $asset.TrimStart("/")), [System.Text.Encoding]::UTF8)
-                Expect ($r.Status -eq 200 -and $r.Body -eq $disk) "$($r.Status) ($($r.Body.Length) chars; disco $($disk.Length))"
+                if ($asset -eq "/index.html") { $ok = $r.Body -match "Default(-mobile)?\.mjs\?v=\d+" } else { $ok = ($r.Body -replace "'/(kof-runtime(-io)?\.mjs)\?v=\d+", "'./`$1") -ceq $disk }
+                Expect ($r.Status -eq 200 -and $ok) "$($r.Status) ($($r.Body.Length) chars; disco $($disk.Length))"
             }
         }
         Test-Step "GET /../backend/main.kf não sai da pasta do frontend" {
@@ -465,7 +466,7 @@ try {
 
     Test-Step "Envelope FOOD descontado na mesma transação: currentSpent = 600.0" {
         $r = Invoke-Api "GET" "/api/envelopes" $script:token
-        $food = @((ConvertFrom-JsonList $r.Body) | Where-Object { $_.categoryName -eq "FOOD" })
+        $food = @((ConvertFrom-JsonList $r.Body) | Where-Object { $_.categoryName -eq "Alimentação" })
         Expect ($r.Status -eq 200 -and $food.Count -eq 1 -and $food[0].currentSpent -eq 600.0) "$($r.Status) $($r.Body)"
     }
 
@@ -553,12 +554,14 @@ try {
         $g = ((Invoke-Api "POST" "/api/chat/message" $tc (@{ message = "oi" } | ConvertTo-Json -Compress)).Body | ConvertFrom-Json).reply
         $before = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $tc).Body) | Where-Object { $_.categoryName -ceq "Farmácia" -or $_.categoryName -ceq "PHARMA" }).Count
         $r1 = ((Invoke-Api "POST" "/api/chat/message" $tc (@{ message = "gastei R$ 12,50 na farmácia" } | ConvertTo-Json -Compress)).Body | ConvertFrom-Json).reply
+        $antes1 = (ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $tc).Body).Count
+        $rb = ((Invoke-Api "POST" "/api/chat/message" $tc (@{ message = "Criar caixinha Farmácia" } | ConvertTo-Json -Compress)).Body | ConvertFrom-Json).reply
         $e1 = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $tc).Body) | Where-Object { $_.categoryName -ceq "Farmácia" })
         $r2 = ((Invoke-Api "POST" "/api/chat/message" $tc (@{ message = "gastei 7,50 na farmácia" } | ConvertTo-Json -Compress)).Body | ConvertFrom-Json).reply
         $all = @(ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $tc).Body)
         $e2 = @($all | Where-Object { $_.categoryName -ceq "Farmácia" })
         $codeBox = @($all | Where-Object { $_.categoryName -ceq "PHARMA" }).Count
-        Expect ($g -ceq "Oi, Carla! Me fala seus gastos aí. Você pode digitar, falar por voz ou enviar sua fatura por aqui que eu leio e organizo tudo pra você." -and $before -eq 0 -and $r1 -clike "Beleza! Seus gastos (farmácia) foram registrados. Criei a caixinha Farmácia para acompanhar esse gasto. Seu pulso atual para terminar o mês no azul é de R$ *. Se quiser dar uma economizada, seu pulso é de R$ */dia." -and $e1.Count -eq 1 -and $e1[0].currentSpent -eq 12.5 -and $r2 -clike "Beleza! Seus gastos (farmácia) foram registrados. Seu pulso*" -and $r2 -notlike "*Criei a caixinha*" -and $e2.Count -eq 1 -and $e2[0].currentSpent -eq 20.0 -and $codeBox -eq 0 -and $g -cnotmatch $codes -and $r1 -cnotmatch $codes -and $r2 -cnotmatch $codes) "g=$g | antes=$before | r1=$r1 | e1=$($e1 | ConvertTo-Json -Compress) | r2=$r2 | e2=$($e2 | ConvertTo-Json -Compress)"
+        Expect ($g -ceq "Oi, Carla! Me fala seus gastos aí. Você pode digitar, falar por voz ou enviar sua fatura por aqui que eu leio e organizo tudo pra você." -and $before -eq 0 -and $antes1 -eq 0 -and $r1 -clike "Beleza! Seus gastos (farmácia) foram registrados. Seu pulso*Salvei sem caixinha.*Posso criar a caixinha Farmácia." -and $e1.Count -eq 1 -and $e1[0].currentSpent -eq 12.5 -and $r2 -clike "Beleza! Seus gastos (farmácia) foram registrados. Seu pulso*" -and $r2 -notlike "*Criei a caixinha*" -and $e2.Count -eq 1 -and $e2[0].currentSpent -eq 20.0 -and $codeBox -eq 0 -and $g -cnotmatch $codes -and $r1 -cnotmatch $codes -and $r2 -cnotmatch $codes) "g=$g | antes=$before | r1=$r1 | rb=$rb | e1=$($e1 | ConvertTo-Json -Compress) | r2=$r2 | e2=$($e2 | ConvertTo-Json -Compress)"
     }
 
     Test-Step "Coach: pedidos de caixinha pelo chat (offline) criam, renomeiam, mudam limite, consultam e apagam com confirmação; ambíguo pergunta" {
@@ -573,7 +576,7 @@ try {
         $b3 = @(Boxes | Where-Object { $_.categoryName -ceq "Férias" })
         $lm = Say "aumenta o limite da caixinha Férias para R$ 450,50"
         $b4 = @(Boxes | Where-Object { $_.categoryName -ceq "Férias" })
-        Say "gastei 20 de uber" | Out-Null
+        $ub = Say "gastei 20 de uber"; $ub2 = Say "Usar Transporte"
         $lt = Say "aumenta o limite de Transporte para R$ 200"
         $q = Say "quanto sobra na caixinha Transporte?"
         $nf = Say "quanto sobra na caixinha Inexistente?"
@@ -583,7 +586,7 @@ try {
         $b6 = @(Boxes | Where-Object { $_.categoryName -ceq "Férias" }).Count
         $src = Get-Content -Raw -Encoding UTF8 (Join-Path (Split-Path (Split-Path $ClassesDir)) "backend\coach_llm.kf")
         $tools = @("createEnvelope", "renameEnvelope", "setEnvelopeLimit", "deleteEnvelope", "getEnvelopeStatus") | Where-Object { $src -notmatch ('toolDef\("' + $_ + '"') }
-        Expect ($c1 -ceq "Pronto! Criei a caixinha Viagem com limite de R$ 300,00." -and $b1.Count -eq 1 -and $b1[0].limitAmount -eq 300.0 -and $c2 -ceq "Qual limite você quer para a caixinha Presentes?" -and $b2 -eq 0 -and $rn -ceq "Pronto! A caixinha Viagem agora se chama Férias." -and $b3.Count -eq 1 -and $lm -ceq "Pronto! O limite da caixinha Férias agora é R$ 450,50." -and $b4[0].limitAmount -eq 450.5 -and $lt -ceq "Pronto! O limite da caixinha Transporte agora é R$ 200,00." -and $q -ceq "Na caixinha Transporte você gastou R$ 20,00 de R$ 200,00 neste mês. Sobram R$ 180,00 (Em dia)." -and $nf -clike "Não achei a caixinha Inexistente.*" -and $d1 -clike "Confirma que quer apagar a caixinha Férias?*" -and $b5 -eq 1 -and $d2 -ceq "Pronto! Apaguei a caixinha Férias." -and $b6 -eq 0 -and @($tools).Count -eq 0) "c1=$c1 | b1=$($b1 | ConvertTo-Json -Compress) | c2=$c2 | b2=$b2 | rn=$rn | lm=$lm | lt=$lt | q=$q | nf=$nf | d1=$d1 | b5=$b5 | d2=$d2 | b6=$b6 | toolsFaltando=$($tools -join ',')"
+        Expect ($c1 -ceq "Pronto! Criei a caixinha Viagem com limite de R$ 300,00." -and $b1.Count -eq 1 -and $b1[0].limitAmount -eq 300.0 -and $c2 -ceq "Qual limite você quer para a caixinha Presentes?" -and $b2 -eq 0 -and $rn -ceq "Pronto! A caixinha Viagem agora se chama Férias." -and $b3.Count -eq 1 -and $lm -ceq "Pronto! O limite da caixinha Férias agora é R$ 450,50." -and $b4[0].limitAmount -eq 450.5 -and $lt -ceq "Pronto! O limite da caixinha Transporte agora é R$ 200,00." -and $q -ceq "Na caixinha Transporte você gastou R$ 20,00 de R$ 200,00 neste mês. Sobram R$ 180,00 (Em dia)." -and $nf -clike "Não achei a caixinha Inexistente.*" -and $d1 -clike "Confirma que quer apagar a caixinha Férias?*" -and $b5 -eq 1 -and $d2 -ceq "Pronto! Apaguei a caixinha Férias." -and $b6 -eq 0 -and @($tools).Count -eq 0) "c1=$c1 | b1=$($b1 | ConvertTo-Json -Compress) | c2=$c2 | b2=$b2 | rn=$rn | lm=$lm | lt=$lt | q=$q | nf=$nf | d1=$d1 | b5=$b5 | d2=$d2 | b6=$b6 | ub=$ub | ub2=$ub2 | toolsFaltando=$($tools -join ',')"
     }
 
     Test-Step "Freemium: 30 mensagens no mês = 200; a 31ª = 402 com a mensagem do legado e não é gravada" {
@@ -684,17 +687,18 @@ try {
         Expect (($codes -join ",") -ceq "400:True,400:True,400:True,400:True" -and $ok40.Status -eq 200) "$($codes -join ',') | $($ok40.Status) $($ok40.Body)"
     }
 
-    Test-Step "Renomear: caixinha livre ok (409 se colidir); automática (categoria) = 400; só o limite continua permitido" {
+    Test-Step "Renomear: qualquer caixinha, inclusive com nome de categoria (409 se colidir, 400 sem nome); limite continua editável" {
         $list = (ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $script:tokenB).Body)
         $free = @($list | Where-Object { $_.categoryName -ceq "Viagem à Foz-do-Iguaçu" })[0]
         $auto = @($list | Where-Object { $_.categoryName -ceq "LEISURE" })[0]
         $other = @($list | Where-Object { $_.categoryName -ceq ("y" * 40) })[0]
         $ren = Invoke-Api "PUT" "/api/envelopes/$($free.id)" $script:tokenB (@{ categoryName = "Férias 2027"; limitAmount = 700.0 } | ConvertTo-Json -Compress)
         $col = Invoke-Api "PUT" "/api/envelopes/$($other.id)" $script:tokenB (@{ categoryName = "FÉRIAS 2027"; limitAmount = 1.0 } | ConvertTo-Json -Compress)
-        $rejA = Invoke-Api "PUT" "/api/envelopes/$($auto.id)" $script:tokenB (@{ categoryName = "Lazer"; limitAmount = 99.0 } | ConvertTo-Json -Compress)
+        $renA = Invoke-Api "PUT" "/api/envelopes/$($auto.id)" $script:tokenB (@{ categoryName = "Lazer"; limitAmount = 99.0 } | ConvertTo-Json -Compress)
+        $saved = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $script:tokenB).Body) | Where-Object { $_.id -eq $auto.id })[0]
         $lim = Invoke-Api "PUT" "/api/envelopes/$($auto.id)" $script:tokenB (@{ categoryName = "LEISURE"; limitAmount = 123.0 } | ConvertTo-Json -Compress)
         $empty = Invoke-Api "PUT" "/api/envelopes/$($free.id)" $script:tokenB (@{ categoryName = ""; limitAmount = 1.0 } | ConvertTo-Json -Compress)
-        Expect ($ren.Status -eq 200 -and ($ren.Body | ConvertFrom-Json).categoryName -ceq "Férias 2027" -and $col.Status -eq 409 -and $rejA.Status -eq 400 -and ($rejA.Body | ConvertFrom-Json).error -ceq "Esta caixinha é automática e não pode ser renomeada." -and $lim.Status -eq 200 -and ($lim.Body | ConvertFrom-Json).limitAmount -eq 123.0 -and $empty.Status -eq 400) "$($ren.Status) $($ren.Body) | $($col.Status) | $($rejA.Status) $($rejA.Body) | $($lim.Status) | $($empty.Status)"
+        Expect ($ren.Status -eq 200 -and ($ren.Body | ConvertFrom-Json).categoryName -ceq "Férias 2027" -and $col.Status -eq 409 -and $renA.Status -eq 200 -and $saved.categoryName -ceq "Lazer" -and $lim.Status -eq 200 -and ($lim.Body | ConvertFrom-Json).limitAmount -eq 123.0 -and $empty.Status -eq 400) "$($ren.Status) $($ren.Body) | $($col.Status) | $($renA.Status) $($renA.Body) | $($lim.Status) | $($empty.Status)"
     }
 
     Test-Step "Caixinha livre: overview, dashboard e notificações sem 500; gasto pelo envelopeId estoura e notifica com o nome digitado" {
@@ -741,19 +745,19 @@ try {
         $l = (ConvertFrom-JsonList $r.Body)
         $lim = @{}; foreach ($e in $l) { $lim[$e.categoryName] = $e.limitAmount }
         $again = (ConvertFrom-JsonList (Invoke-Api "POST" "/api/envelopes/from-chips" $script:tokenD $chips).Body)
-        Expect ($r.Status -eq 200 -and $l.Count -eq 4 -and $lim["HOUSING"] -eq 700.0 -and $lim["TRANSPORT"] -eq 700.0 -and $lim["GROCERIES"] -eq 700.0 -and $lim["FOOD"] -eq 600.0 -and $again.Count -eq 0) "$($r.Status) $($r.Body) | 2ª chamada: $($again.Count)"
+        Expect ($r.Status -eq 200 -and $l.Count -eq 4 -and $lim["Moradia"] -eq 700.0 -and $lim["Transporte"] -eq 700.0 -and $lim["Mercado"] -eq 700.0 -and $lim["Alimentação"] -eq 600.0 -and $again.Count -eq 0) "$($r.Status) $($r.Body) | 2ª chamada: $($again.Count)"
     }
 
     Test-Step "Gastos no FOOD: 500 = Alerta (83%) e +200 = Estourada; notificações geradas uma vez cada" {
         Invoke-Api "POST" "/api/transactions" $script:tokenD (@{ description = "iFood"; amount = 500; category = "FOOD"; currency = "BRL" } | ConvertTo-Json -Compress) | Out-Null
-        $o1 = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes/overview" $script:tokenD).Body) | Where-Object { $_.categoryName -eq "FOOD" })[0]
+        $o1 = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes/overview" $script:tokenD).Body) | Where-Object { $_.categoryName -eq "Alimentação" })[0]
         Invoke-Api "POST" "/api/transactions" $script:tokenD (@{ description = "Delivery"; amount = 200; category = "FOOD"; currency = "BRL" } | ConvertTo-Json -Compress) | Out-Null
         $ov = (ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes/overview" $script:tokenD).Body)
-        $o2 = @($ov | Where-Object { $_.categoryName -eq "FOOD" })[0]
-        $h = @($ov | Where-Object { $_.categoryName -eq "HOUSING" })[0]
+        $o2 = @($ov | Where-Object { $_.categoryName -eq "Alimentação" })[0]
+        $h = @($ov | Where-Object { $_.categoryName -eq "Moradia" })[0]
         $n = (ConvertFrom-JsonList (Invoke-Api "GET" "/api/notifications" $script:tokenD).Body)
         $alert = @($n | Where-Object { $_.kind -eq "ENVELOPE_ALERT" }); $over = @($n | Where-Object { $_.kind -eq "ENVELOPE_EXCEEDED" })
-        Expect ($o1.status -eq "ALERTA" -and $o1.percent -eq 83 -and $o2.status -eq "ESTOURADA" -and $o2.spentThisMonth -eq 700.0 -and $o2.percent -eq 117 -and $o2.bucket -ceq "Folga" -and $h.status -eq "EM_DIA" -and $h.bucket -ceq "Necessidades" -and $alert.Count -eq 1 -and $over.Count -eq 1 -and $over[0].title -ceq "Você estourou a caixinha FOOD" -and $over[0].message -like "*R$ 700,00 de R$ 600,00*(117%). Dá uma olhada antes que aperte o resto do mês." -and $alert[0].message -like "*. Ainda dá pra segurar.") "o1=$($o1 | ConvertTo-Json -Compress) o2=$($o2 | ConvertTo-Json -Compress) notif=$($n | ConvertTo-Json -Compress)"
+        Expect ($o1.status -eq "ALERTA" -and $o1.percent -eq 83 -and $o2.status -eq "ESTOURADA" -and $o2.spentThisMonth -eq 700.0 -and $o2.percent -eq 117 -and $o2.bucket -ceq "Folga" -and $h.status -eq "EM_DIA" -and $h.bucket -ceq "Necessidades" -and $alert.Count -eq 1 -and $over.Count -eq 1 -and $over[0].title -ceq "Você estourou a caixinha Alimentação" -and $over[0].message -like "*R$ 700,00 de R$ 600,00*(117%). Dá uma olhada antes que aperte o resto do mês." -and $alert[0].message -like "*. Ainda dá pra segurar.") "o1=$($o1 | ConvertTo-Json -Compress) o2=$($o2 | ConvertTo-Json -Compress) notif=$($n | ConvertTo-Json -Compress)"
     }
 
     Test-Step "Notificações: pulso do dia uma vez, sem lembrete (houve gasto hoje); marcar todas como lidas = 204" {
@@ -769,21 +773,21 @@ try {
     }
 
     Test-Step "PUT /api/envelopes/{id}: altera limite e tipo (padrão FIXED/3 meses) e mantém o gasto" {
-        $food = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $script:tokenD).Body) | Where-Object { $_.categoryName -eq "FOOD" })[0]
+        $food = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $script:tokenD).Body) | Where-Object { $_.categoryName -eq "Alimentação" })[0]
         $script:foodD = $food.id
-        $r = Invoke-Api "PUT" "/api/envelopes/$($food.id)" $script:tokenD (@{ categoryName = "FOOD"; limitAmount = 800.0 } | ConvertTo-Json -Compress)
+        $r = Invoke-Api "PUT" "/api/envelopes/$($food.id)" $script:tokenD (@{ categoryName = "Alimentação"; limitAmount = 800.0 } | ConvertTo-Json -Compress)
         $j = $r.Body | ConvertFrom-Json
-        $ov = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes/overview" $script:tokenD).Body) | Where-Object { $_.categoryName -eq "FOOD" })[0]
+        $ov = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes/overview" $script:tokenD).Body) | Where-Object { $_.categoryName -eq "Alimentação" })[0]
         Expect ($r.Status -eq 200 -and $j.id -eq $food.id -and $j.limitAmount -eq 800.0 -and $j.currentSpent -eq 700.0 -and $j.movingAverageMonths -eq 3 -and $ov.status -eq "ALERTA") "$($r.Status) $($r.Body) | overview=$($ov | ConvertTo-Json -Compress)"
     }
 
     Test-Step "PUT envelope: corpo inválido, limite negativo e tipo inválido = 400; id inexistente = 404" {
         $id = $script:foodD
         $a = Invoke-Api "PUT" "/api/envelopes/$id" $script:tokenD "{nao json"
-        $b = Invoke-Api "PUT" "/api/envelopes/$id" $script:tokenD (@{ categoryName = "FOOD"; limitAmount = -1.0 } | ConvertTo-Json -Compress)
-        $c = Invoke-Api "PUT" "/api/envelopes/$id" $script:tokenD (@{ categoryName = "FOOD"; limitAmount = 10.0; limitType = "SEMANAL" } | ConvertTo-Json -Compress)
-        $d = Invoke-Api "PUT" "/api/envelopes/999999999" $script:tokenD (@{ categoryName = "FOOD"; limitAmount = 10.0 } | ConvertTo-Json -Compress)
-        $e = Invoke-Api "PUT" "/api/envelopes/abc" $script:tokenD (@{ categoryName = "FOOD"; limitAmount = 10.0 } | ConvertTo-Json -Compress)
+        $b = Invoke-Api "PUT" "/api/envelopes/$id" $script:tokenD (@{ categoryName = "Alimentação"; limitAmount = -1.0 } | ConvertTo-Json -Compress)
+        $c = Invoke-Api "PUT" "/api/envelopes/$id" $script:tokenD (@{ categoryName = "Alimentação"; limitAmount = 10.0; limitType = "SEMANAL" } | ConvertTo-Json -Compress)
+        $d = Invoke-Api "PUT" "/api/envelopes/999999999" $script:tokenD (@{ categoryName = "Alimentação"; limitAmount = 10.0 } | ConvertTo-Json -Compress)
+        $e = Invoke-Api "PUT" "/api/envelopes/abc" $script:tokenD (@{ categoryName = "Alimentação"; limitAmount = 10.0 } | ConvertTo-Json -Compress)
         Expect ($a.Status -eq 400 -and $b.Status -eq 400 -and $c.Status -eq 400 -and $d.Status -eq 404 -and $e.Status -eq 404) "$($a.Status) $($b.Status) $($c.Status) $($d.Status) $($e.Status)"
     }
 
@@ -792,15 +796,15 @@ try {
         $p = Invoke-Api "PUT" "/api/envelopes/$id" $script:tokenB (@{ categoryName = "HACK"; limitAmount = 1.0 } | ConvertTo-Json -Compress)
         $d = Invoke-Api "DELETE" "/api/envelopes/$id" $script:tokenB
         $food = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $script:tokenD).Body) | Where-Object { $_.id -eq $id })
-        Expect ($p.Status -eq 404 -and $d.Status -eq 404 -and $food.Count -eq 1 -and $food[0].categoryName -eq "FOOD" -and $food[0].limitAmount -eq 800.0) "PUT=$($p.Status) DELETE=$($d.Status) envelope=$($food | ConvertTo-Json -Compress)"
+        Expect ($p.Status -eq 404 -and $d.Status -eq 404 -and $food.Count -eq 1 -and $food[0].categoryName -eq "Alimentação" -and $food[0].limitAmount -eq 800.0) "PUT=$($p.Status) DELETE=$($d.Status) envelope=$($food | ConvertTo-Json -Compress)"
     }
 
     Test-Step "DELETE /api/envelopes/{id} = 204, some da lista; 2º DELETE = 404" {
-        $h = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $script:tokenD).Body) | Where-Object { $_.categoryName -eq "HOUSING" })[0]
+        $h = @((ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $script:tokenD).Body) | Where-Object { $_.categoryName -eq "Moradia" })[0]
         $r1 = Invoke-Api "DELETE" "/api/envelopes/$($h.id)" $script:tokenD
         $r2 = Invoke-Api "DELETE" "/api/envelopes/$($h.id)" $script:tokenD
         $left = (ConvertFrom-JsonList (Invoke-Api "GET" "/api/envelopes" $script:tokenD).Body)
-        Expect ($r1.Status -eq 204 -and $r2.Status -eq 404 -and $left.Count -eq 3 -and @($left | Where-Object { $_.categoryName -eq "HOUSING" }).Count -eq 0) "$($r1.Status) $($r2.Status) restantes=$($left.Count)"
+        Expect ($r1.Status -eq 204 -and $r2.Status -eq 404 -and $left.Count -eq 3 -and @($left | Where-Object { $_.categoryName -eq "Moradia" }).Count -eq 0) "$($r1.Status) $($r2.Status) restantes=$($left.Count)"
     }
 
     Test-Step "GET /api/transactions/{category} e /summary (legado); categoria inválida = 400; B não vê as de D" {

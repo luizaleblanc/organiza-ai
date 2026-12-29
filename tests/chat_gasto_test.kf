@@ -1,0 +1,335 @@
+// Gasto pelo chat: valor com "mil"/"k", frases que não são gasto, data futura sem ano, confirmação da
+// fatura e destino na caixinha. Só dados fictícios.
+// Uso, na raiz do repositório e com o servidor no ar:
+//   BASE_URL=http://localhost:8000 kof test tests/chat_gasto_test.kf
+// O cenário do provedor de IA só roda com PROVEDOR_FALSO=<porta>, e o servidor iniciado com
+// OPENAI_API_KEY=chave-falsa, OPENAI_BASE_URL=http://localhost:<porta>/v1 e KOF_OUTBOUND_ALLOW_LOCAL_HTTP=true.
+// Com o provedor ligado, rode só este arquivo: as outras frases passam a ser respondidas pelo provedor.
+import apoio.Cliente
+
+// Data local do servidor (UTC-3), "AAAA-MM-DD".
+String hojeLocal() {
+    var agora: Long = time.now()
+    return time.formatInstantIso(agora - 10800000).substring(0, 10)
+}
+
+String diaMes(String iso) {
+    return iso.substring(8, 10) + "/" + iso.substring(5, 7)
+}
+
+// "centavos|caixinha|descrição" de cada gasto gravado.
+String gravado(String token) {
+    var potes = caixinhas(token)
+    var saida = ""
+    for (var t in transacoes(token)) {
+        var dele = potes.filter((c: Caixinha) -> c.id() == t.envelopeId())
+        var pote = "sem caixinha"
+        if (dele.size == 1) {
+            pote = dele.get(0).categoryName()
+        }
+        saida += centavos(t.value()) + "|" + pote + "|" + t.description() + "; "
+    }
+    if (saida == "") {
+        return "nada gravado"
+    }
+    return saida
+}
+
+// Só os centavos de cada gasto, na ordem.
+String valores(String token) {
+    var saida = ""
+    for (var t in transacoes(token)) {
+        saida += centavos(t.value()) + "; "
+    }
+    if (saida == "") {
+        return "nada gravado"
+    }
+    return saida
+}
+
+String datas(String token) {
+    var saida = ""
+    for (var t in transacoes(token)) {
+        var criado = t.createdAt()
+        if (criado != null) {
+            saida += criado.substring(0, 10) + "; "
+        }
+    }
+    if (saida == "") {
+        return "nada gravado"
+    }
+    return saida
+}
+
+String valorDe(String mensagem) {
+    var token = novaConta("valor")
+    conversar(token, mensagem, "")
+    return valores(token)
+}
+
+String valorDeDuas(String primeira, String segunda) {
+    var token = novaConta("valor")
+    conversar(token, primeira, "")
+    conversar(token, segunda, "")
+    return valores(token)
+}
+
+test "A1: mil, k e milhão em centavos" {
+    var antes = Placar.falhou
+    conferir("A1-01 2 mil", "200000; ", valorDe("gastei 2 mil no shopping"))
+    conferir("A1-02 2,5 mil", "250000; ", valorDe("gastei 2,5 mil no shopping"))
+    conferir("A1-03 1.5 mil", "150000; ", valorDe("paguei 1.5 mil de aluguel"))
+    conferir("A1-04 2k", "200000; ", valorDe("gastei 2k no shopping"))
+    conferir("A1-05 2,5k colado em R$", "250000; ", valorDe("gastei R$2,5k no shopping"))
+    conferir("A1-06 1 milhão", "100000000; ", valorDe("gastei 1 milhão no shopping"))
+    conferir("A1-07 2 mil reais", "200000; ", valorDe("paguei 2 mil reais de aluguel"))
+    conferir("A1-08 2mil colado", "200000; ", valorDe("gastei 2mil no shopping"))
+    conferir("A1-09 2 mil e outro gasto", "200000; 3000; ", valorDe("gastei 2 mil no shopping e 30 no uber"))
+    var token = novaConta("valor")
+    conversar(token, "gastei 2 mil no shopping", "")
+    conferir("A1-10 descrição sem o 'mil'", "200000|sem caixinha|shopping; ", gravado(token))
+    fechar(antes)
+}
+
+test "A1: valor ambíguo pergunta" {
+    var antes = Placar.falhou
+    conferir("A1-11 e pouco", "nada gravado", valorDe("gastei 2 mil e pouco no shopping"))
+    conferir("A1-12 uns", "nada gravado", valorDe("gastei uns 2 mil no shopping"))
+    conferir("A1-13 2 mil e 500", "nada gravado", valorDe("gastei 2 mil e 500 no shopping"))
+    conferir("A1-14 2 mil e meio", "nada gravado", valorDe("gastei 2 mil e meio no shopping"))
+    conferir("A1-15 mil sem número", "nada gravado", valorDe("gastei mil no shopping"))
+    conferir("A1-16 mil e 200", "nada gravado", valorDe("gastei mil e 200 no shopping"))
+    conferir("A1-17 dois mil e 30", "nada gravado", valorDe("gastei dois mil e 30 no shopping"))
+    conferir("A1-18 2 ou 3 mil", "nada gravado", valorDe("gastei 2 ou 3 mil no shopping"))
+    conferir("A1-19 entre 2 mil e 3 mil", "nada gravado", valorDe("gastei entre 2 mil e 3 mil no shopping"))
+    conferir("A1-20 tv 4k não é valor", "nada gravado", valorDe("comprei uma tv 4k"))
+    conferir("A1-21 tv 4k com valor", "200000; ", valorDe("comprei uma tv 4k por 2000"))
+    conferir("A1-22 kg não é mil", "1500; ", valorDe("gastei 15 reais em 2kg de arroz no mercado"))
+    fechar(antes)
+}
+
+test "A1: a resposta ao valor ambíguo grava o valor informado" {
+    var antes = Placar.falhou
+    conferir("A1-23 uns 2 mil -> 2100", "210000; ", valorDeDuas("gastei uns 2 mil no shopping", "2100"))
+    conferir("A1-24 2 mil e meio -> 2500", "250000; ", valorDeDuas("gastei 2 mil e meio no shopping", "2500"))
+    conferir("A1-25 2 mil e pouco -> 2,1 mil", "210000; ", valorDeDuas("gastei 2 mil e pouco no shopping", "2,1 mil"))
+    conferir("A1-26 mil -> 1000", "100000; ", valorDeDuas("gastei mil no shopping", "1000"))
+    conferir("A1-27 entre 2 mil e 3 mil -> 2500", "250000; ", valorDeDuas("gastei entre 2 mil e 3 mil no shopping", "2500"))
+    var token = novaConta("valor")
+    conversar(token, "gastei dois mil no shopping", "")
+    conversar(token, "2000", "")
+    conferir("A1-28 'dois mil' não vira descrição", "200000|sem caixinha|shopping; ", gravado(token))
+    fechar(antes)
+}
+
+test "A1: limite de caixinha com mil" {
+    var antes = Placar.falhou
+    var token = novaConta("limite")
+    var resposta = conversar(token, "cria uma caixinha de Viagem com limite de 2 mil", "")
+    conferirContem("A1-29 limite da caixinha", "R$ 2.000,00", resposta.reply())
+    fechar(antes)
+}
+
+test "A2: não é gasto" {
+    var antes = Placar.falhou
+    var frases = listOf("estornaram 30 reais do uber", "me devolveram 30 reais no mercado", "salário de 3000 reais caiu na conta", "me pagaram 80 no pix", "se eu gastar 30 no uber", "se eu gastar 200 no mercado, sobra quanto", "preciso pagar 120 de luz", "não gastei 30 no uber", "quase gastei 500 no shopping", "nao gastei 50 no mercado", "não vou gastar 40 no uber", "vou gastar 40 no uber", "vendi o celular por 500 no pix", "reembolso de 90 no uber", "quero comprar um tenis de 300", "amanhã 40 no uber", "nem paguei os 120 de luz", "não registra 30 no uber", "recebi 500 de freela no pix")
+    for (var i = 0; i < frases.size; i++) {
+        conferir("A2-" + (i + 1) + " " + frases.get(i), "nada gravado", valorDe(frases.get(i)))
+    }
+    var token = novaConta("naogasto")
+    var resposta = conversar(token, "estornaram 30 reais do uber", "")
+    conferirContem("A2-R a pessoa é avisada de que nada foi salvo", "não salvei nenhum gasto", resposta.reply())
+    fechar(antes)
+}
+
+test "A2: controles que continuam gravando" {
+    var antes = Placar.falhou
+    conferir("A2-C1 gastei", "3000; ", valorDe("gastei 30 no uber"))
+    conferir("A2-C2 paguei", "12000; ", valorDe("paguei 120 de luz"))
+    conferir("A2-C3 negação de outra coisa", "2000; ", valorDe("não lembrei antes, gastei 20 no mercado"))
+    conferir("A2-C4 sem vírgula", "2000; ", valorDe("não anotei antes mas gastei 20 no mercado"))
+    conferir("A2-C5 salário com verbo de gasto", "3000; ", valorDe("gastei 30 do salário no uber"))
+    conferir("A2-C6 obrigação já paga", "5000; ", valorDe("tive que pagar 50 no uber"))
+    conferir("A2-C7 sem verbo", "3000; ", valorDe("30 reais no uber"))
+    conferir("A2-C8 quero registrar", "3000; ", valorDe("quero registrar 30 no uber"))
+    conferir("A2-C9 devolvi e paguei", "1000; ", valorDe("devolvi o filme e paguei 10 reais no cinema"))
+    conferir("A2-C10 não esquece de anotar", "3000; ", valorDe("não esquece de anotar, gastei 30 no uber"))
+    fechar(antes)
+}
+
+test "A3: data futura sem ano pergunta" {
+    var antes = Placar.falhou
+    var hoje = hojeLocal()
+    var amanha = time.addDays(hoje, 1)
+    // Só vale quando o dia de amanhã cai no mesmo ano; em 31/12 não há data futura sem ano.
+    if (amanha.substring(0, 4) == hoje.substring(0, 4)) {
+        var token = novaConta("futuro")
+        var resposta = conversar(token, "gastei 45 no uber dia " + diaMes(amanha), "")
+        conferir("A3-01 dia futuro sem ano não salva", "nada gravado", valores(token))
+        conferirContem("A3-02 pergunta a data", "qual foi a data", resposta.reply())
+    }
+    var passado = time.addDays(hoje, -19)
+    if (passado.substring(0, 4) == hoje.substring(0, 4)) {
+        var token = novaConta("futuro")
+        conversar(token, "gastei 45 no uber dia " + diaMes(passado), "")
+        conferir("A3-03 dia passado sem ano grava", passado + "; ", datas(token))
+    }
+    // Em janeiro, 28/12 é do ano anterior.
+    if (hoje.substring(5, 7) == "01") {
+        var token = novaConta("futuro")
+        conversar(token, "gastei 45 no uber dia 28/12", "")
+        conferir("A3-04 virada de ano grava no ano anterior", "" + (hoje.substring(0, 4).toInt() - 1) + "-12-28; ", datas(token))
+    }
+    fechar(antes)
+}
+
+// Leva a conversa até o "Antes de eu salvar nas suas caixinhas" (Passo 2 da leitura da fatura).
+String noPassoDois() {
+    var token = novaConta("passo2")
+    lerFatura(token, "fatura-exemplo/fatura-exemplo-nov2026.pdf")
+    conversar(token, "me fala da fatura", "")
+    var resposta = conversar(token, "isso", "")
+    conferirContem("B5-00 cenário no Passo 2", "antes de eu salvar", resposta.reply())
+    return token
+}
+
+String depoisDe(String mensagem) {
+    var token = noPassoDois()
+    conversar(token, mensagem, "")
+    return "" + transacoes(token).size
+}
+
+test "B5: fatura só com confirmação explícita" {
+    var antes = Placar.falhou
+    conferir("B5-01 oi", "0", depoisDe("oi"))
+    conferir("B5-02 espera", "0", depoisDe("espera"))
+    conferir("B5-03 ok", "0", depoisDe("ok"))
+    conferir("B5-04 dúvida", "0", depoisDe("tenho uma dúvida"))
+    conferir("B5-05 pergunta", "0", depoisDe("quanto deu mercado?"))
+    conferir("B5-06 pergunta com confirmar", "0", depoisDe("posso confirmar depois?"))
+    conferir("B5-07 ainda não sei", "0", depoisDe("ainda não sei se pode salvar"))
+    conferir("B5-08 sim, pode distribuir", "6", depoisDe("sim, pode distribuir"))
+    conferir("B5-09 confirmar", "6", depoisDe("confirmar"))
+    fechar(antes)
+}
+
+// Depende também de isChatInvoiceConfirmIntent (backend/invoice.kf, AGY-10).
+test "B5: sim, entendi (também passa por invoice.kf)" {
+    var antes = Placar.falhou
+    conferir("B5-10 sim, entendi", "0", depoisDe("sim, entendi"))
+    fechar(antes)
+}
+
+test "C13: saudação fora do assunto (AGY-06)" {
+    var antes = Placar.falhou
+    var token = novaConta("assunto")
+    conversar(token, "sim, gastei 30 reais em cafeteria", "")
+    conferir("C-01 sim", "3000|sem caixinha|cafeteria; ", gravado(token))
+    token = novaConta("assunto")
+    conversar(token, "oi, gastei 30 reais em cafeteria", "")
+    conferir("C-02 oi", "3000|sem caixinha|cafeteria; ", gravado(token))
+    fechar(antes)
+}
+
+test "C13: caixinha pedida vence o nome parecido (AGY-12)" {
+    var antes = Placar.falhou
+    var token = novaConta("pedida")
+    conversar(token, "cria uma caixinha de Mercado com R$ 300", "")
+    conversar(token, "gastei 50 reais no mercado na caixinha Viagem", "")
+    conferir("C-03 vai para a caixinha pedida", "5000|Viagem|mercado; ", gravado(token))
+
+    token = novaConta("pedida")
+    conversar(token, "cria uma caixinha de Carro com R$ 300", "")
+    var resposta = conversar(token, "gastei 80 reais em lavagem de carro", "")
+    conferir("C-04 lavagem de carro não entra sozinha em Carro", "8000|sem caixinha|lavagem de carro; ", gravado(token))
+    var cartao = resposta.interaction()
+    var opcoes = "sem pergunta"
+    if (cartao != null) {
+        opcoes = cartao.options().map((o: Opcao) -> o.label()).join(", ")
+    }
+    conferir("C-05 pergunta a caixinha", "Criar caixinha Lavagem de carro, Usar Outros", opcoes)
+
+    token = novaConta("pedida")
+    conversar(token, "cria uma caixinha de Carro com R$ 300", "")
+    conversar(token, "gastei 30 reais no carro", "")
+    conferir("C-06 'no carro' continua em Carro", "3000|Carro|carro; ", gravado(token))
+
+    token = novaConta("pedida")
+    conversar(token, "cria uma caixinha de Pet com R$ 300", "")
+    conversar(token, "gastei 30 na caixinha Pet em ração", "")
+    conferir("C-07 caixinha citada que já existe", "3000|Pet|pet; ", gravado(token))
+    fechar(antes)
+}
+
+// ---------- provedor de IA falso (AGY-07) ----------
+
+// Texto da última mensagem da pessoa no corpo enviado ao provedor.
+String ultimaDoUsuario(String corpo) {
+    var marca = "\"role\":\"user\",\"content\":\""
+    var i = corpo.lastIndexOf(marca)
+    if (i < 0) {
+        return ""
+    }
+    var inicio = i + marca.length()
+    return corpo.substring(inicio, corpo.indexOf("\"", inicio))
+}
+
+// O "modelo" sempre escolhe uma caixinha, mesmo sem a pessoa citar.
+String chamadaDeGasto(String frase) {
+    var caixinha = "Alimentação"
+    var descricao = "cafeteria"
+    if (frase.contains("lavagem")) {
+        caixinha = "Carro"
+        descricao = "lavagem de carro"
+    }
+    if (frase.contains("Viagem")) {
+        caixinha = "Viagem"
+        descricao = "passeio"
+    }
+    var argumentos = "{\\\"amount\\\":30,\\\"category\\\":\\\"OTHER\\\",\\\"description\\\":\\\"" + descricao + "\\\",\\\"caixinha\\\":\\\"" + caixinha + "\\\"}"
+    return "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"persistTransaction\",\"arguments\":\"" + argumentos + "\"}}]}}]}"
+}
+
+void subirProvedorFalso(Int porta) {
+    var app = web.app()
+    app.post("/v1/chat/completions") {
+        var corpo = body()
+        setHeader("Content-Type", "application/json; charset=utf-8")
+        if (corpo.lastIndexOf("\"role\":\"tool\"") > corpo.lastIndexOf("\"role\":\"user\"")) {
+            return "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Anotado.\"}}]}"
+        }
+        return chamadaDeGasto(ultimaDoUsuario(corpo))
+    }
+    app.listen(porta)
+}
+
+test "C13: o modelo não escolhe caixinha que a pessoa não citou (AGY-07)" {
+    var antes = Placar.falhou
+    var porta = ambiente("PROVEDOR_FALSO", "")
+    if (porta == "") {
+        println("PULADO AGY-07 | defina PROVEDOR_FALSO=<porta> e suba o servidor apontando para ela")
+    } else {
+        spawn {
+            subirProvedorFalso(porta.toInt())
+        }
+        time.sleep(1500)
+        var token = novaConta("modelo")
+        conversar(token, "torrei 30 reais em cafeteria", "")
+        conferir("C-08 não cria a caixinha da categoria", "3000|sem caixinha|cafeteria; ", gravado(token))
+        conferir("C-09 nenhuma caixinha criada", "0", "" + caixinhas(token).size)
+
+        token = novaConta("modelo")
+        chamar("POST", "/api/envelopes", token, "{\"categoryName\":\"Carro\",\"limitAmount\":300}")
+        conversar(token, "torrei 30 reais em lavagem de carro", "")
+        conferir("C-10 não usa caixinha parecida sem citar", "3000|sem caixinha|lavagem de carro; ", gravado(token))
+
+        token = novaConta("modelo")
+        conversar(token, "torrei 30 reais num passeio, caixinha Viagem", "")
+        conferir("C-11 caixinha pedida é criada", "3000|Viagem|passeio; ", gravado(token))
+    }
+    fechar(antes)
+}
+
+test "resumo" {
+    resumoFinal()
+}

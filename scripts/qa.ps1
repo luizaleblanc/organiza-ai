@@ -103,6 +103,7 @@ $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
 @($psi.EnvironmentVariables.Keys) | Where-Object { $_ -like "KOF_*" -or $_ -like "OPENAI_*" -or $_ -like "RESEND_*" } | ForEach-Object { $psi.EnvironmentVariables.Remove($_) }
 $psi.EnvironmentVariables["PORT"] = "$Port"
+if ($env:KOF_QA_PASSWORD) { $psi.EnvironmentVariables["KOF_QA_PASSWORD"] = $env:KOF_QA_PASSWORD }
 $psi.EnvironmentVariables["KOF_QA"] = "true"
 $psi.EnvironmentVariables["KOF_ENV"] = "qa"
 $psi.EnvironmentVariables["KOF_JWT_SECRET"] = $secret
@@ -136,8 +137,8 @@ if ($Reset) { Invoke-WebRequest -UseBasicParsing -Method Post "$base/api/qa/seed
 Write-Host "QA local: $base/qa"
 Write-Host "Dashboard: $base/qa/dashboard"
 Write-Host "Mobile: $base/qa/mobile/dashboard"
-Write-Host "Conta pronta: qa@organiza.local / Qa@Organiza1"
-Write-Host "Conta sem onboarding: qa-novo@organiza.local / Qa@Organiza1"
+Write-Host "Contas: qa@organiza.local (pronta) e qa-novo@organiza.local (sem onboarding)"
+Write-Host "Senha: a de KOF_QA_PASSWORD; sem a variável, use os atalhos /qa, que entram sem senha."
 Write-Host "Dados persistentes: $dataDir"
 if ($openAiKey) { Write-Host "Coach com IA: ligado (OpenAI)" } else { Write-Host "Coach com IA: desligado (resposta fixa). Use -ComIA para ligar." }
 Write-Host "PID: $($process.Id) (pare com scripts\qa.ps1 -Dir `"$dirFull`" -Stop)"
